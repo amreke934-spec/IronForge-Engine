@@ -1,0 +1,263 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Forge Command user profile, subscription tier, and language preferences.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID matching the document ID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayHandle": {
+          "type": "string",
+          "description": "Developer display handle or name.",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "description": "Authenticated user email (owner-only PII).",
+          "maxLength": 254
+        },
+        "avatarUrl": {
+          "type": "string",
+          "description": "HTTPS avatar URL.",
+          "maxLength": 512,
+          "pattern": "^https://"
+        },
+        "subscriptionTier": {
+          "type": "string",
+          "description": "Server-controlled subscription plan.",
+          "enum": ["free", "vip"]
+        },
+        "preferredLocale": {
+          "type": "string",
+          "description": "Preferred UI language code.",
+          "enum": ["en", "ar"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server last update timestamp."
+        }
+      },
+      "required": [
+        "uid",
+        "displayHandle",
+        "subscriptionTier",
+        "preferredLocale",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Repository": {
+      "title": "Repository",
+      "description": "Linked Flutter or Kotlin repository monitored in Forge Command.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Document identifier.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "description": "Repository display name.",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "repoUrl": {
+          "type": "string",
+          "description": "Strict HTTPS GitHub repository URL.",
+          "minLength": 19,
+          "maxLength": 256,
+          "pattern": "^https://github\\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/?$"
+        },
+        "branch": {
+          "type": "string",
+          "description": "Default branch name.",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "stack": {
+          "type": "string",
+          "description": "Target mobile technology stack.",
+          "enum": ["flutter", "kotlin"]
+        },
+        "workflowName": {
+          "type": "string",
+          "description": "Pipeline workflow label.",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "status": {
+          "type": "string",
+          "description": "Latest build status.",
+          "enum": ["succeeded", "running", "failed"]
+        },
+        "buildDuration": {
+          "type": "string",
+          "description": "Formatted build duration string.",
+          "minLength": 1,
+          "maxLength": 32
+        },
+        "appIconUrl": {
+          "type": "string",
+          "description": "Optional HTTPS URL for uploaded app icon.",
+          "maxLength": 1024,
+          "pattern": "^https://"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp."
+        }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "name",
+        "repoUrl",
+        "branch",
+        "stack",
+        "workflowName",
+        "status",
+        "buildDuration",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "BuildLog": {
+      "title": "BuildLog",
+      "description": "Immutable-after-completion build execution record.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Build log identifier.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "buildNumber": {
+          "type": "integer",
+          "description": "Sequential build run number."
+        },
+        "repositoryId": {
+          "type": "string",
+          "description": "Associated repository document ID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "repositoryName": {
+          "type": "string",
+          "description": "Repository name snapshot.",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "branch": {
+          "type": "string",
+          "description": "Git branch built.",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "stack": {
+          "type": "string",
+          "description": "Target mobile technology stack.",
+          "enum": ["flutter", "kotlin"]
+        },
+        "status": {
+          "type": "string",
+          "description": "Current or final build outcome.",
+          "enum": ["succeeded", "running", "failed"]
+        },
+        "duration": {
+          "type": "string",
+          "description": "Formatted run duration.",
+          "minLength": 1,
+          "maxLength": 32
+        },
+        "steps": {
+          "type": "array",
+          "description": "Bounded log lines (1 to 20 entries)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server last update timestamp."
+        }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "buildNumber",
+        "repositoryId",
+        "repositoryName",
+        "branch",
+        "stack",
+        "status",
+        "duration",
+        "steps",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": {
+        "$ref": "#/entities/UserProfile"
+      },
+      "description": "Owner-isolated user profiles with server-protected subscriptionTier and PII."
+    },
+    "/users/{userId}/repositories/{repoId}": {
+      "schema": {
+        "$ref": "#/entities/Repository"
+      },
+      "description": "User-owned Flutter and Kotlin repositories with validated GitHub URLs and optional app icon URLs."
+    },
+    "/users/{userId}/buildLogs/{logId}": {
+      "schema": {
+        "$ref": "#/entities/BuildLog"
+      },
+      "description": "User-owned build execution logs locked once status reaches succeeded or failed."
+    }
+  }
+}

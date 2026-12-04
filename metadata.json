@@ -1,0 +1,6 @@
+{
+  "name": "Forge Command",
+  "description": "Dark technical mobile login experience for Forge Command with GitHub sign-in.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

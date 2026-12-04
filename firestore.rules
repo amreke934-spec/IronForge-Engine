@@ -1,0 +1,322 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Reusable hardened primitives
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && (
+        request.auth.token.email_verified == true ||
+        request.auth.token.firebase.sign_in_provider == 'github.com'
+      );
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string &&
+        id.size() >= 1 &&
+        id.size() <= 128 &&
+        id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidHttpsUrl(url, maxLen) {
+      return url is string &&
+        url.size() >= 10 &&
+        url.size() <= maxLen &&
+        url.matches('^https://[^\\s]+$');
+    }
+
+    function isValidGithubRepoUrl(url) {
+      return url is string &&
+        url.size() >= 19 &&
+        url.size() <= 256 &&
+        url.matches('^https://github\\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/?$');
+    }
+
+    function isValidStack(stack) {
+      return stack is string && stack in ['flutter', 'kotlin'];
+    }
+
+    function isValidBuildStatus(status) {
+      return status is string && status in ['succeeded', 'running', 'failed'];
+    }
+
+    // Validation Blueprints synchronized with firebase-blueprint.json
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll([
+          'uid',
+          'displayHandle',
+          'subscriptionTier',
+          'preferredLocale',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'uid',
+          'displayHandle',
+          'email',
+          'avatarUrl',
+          'subscriptionTier',
+          'preferredLocale',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        isValidId(data.uid) &&
+        data.uid == userId &&
+        data.uid == request.auth.uid &&
+        data.displayHandle is string &&
+        data.displayHandle.size() >= 1 &&
+        data.displayHandle.size() <= 60 &&
+        (!('email' in data) || (data.email is string && data.email.size() <= 254)) &&
+        (!('avatarUrl' in data) || isValidHttpsUrl(data.avatarUrl, 512)) &&
+        data.subscriptionTier is string &&
+        data.subscriptionTier in ['free', 'vip'] &&
+        data.preferredLocale is string &&
+        data.preferredLocale in ['en', 'ar'] &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidRepository(data, userId, repoId) {
+      return data.keys().hasAll([
+          'id',
+          'ownerId',
+          'name',
+          'repoUrl',
+          'branch',
+          'stack',
+          'workflowName',
+          'status',
+          'buildDuration',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id',
+          'ownerId',
+          'name',
+          'repoUrl',
+          'branch',
+          'stack',
+          'workflowName',
+          'status',
+          'buildDuration',
+          'appIconUrl',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.id == repoId &&
+        isValidId(data.ownerId) &&
+        data.ownerId == userId &&
+        data.ownerId == request.auth.uid &&
+        data.name is string &&
+        data.name.size() >= 1 &&
+        data.name.size() <= 120 &&
+        isValidGithubRepoUrl(data.repoUrl) &&
+        data.branch is string &&
+        data.branch.size() >= 1 &&
+        data.branch.size() <= 100 &&
+        isValidStack(data.stack) &&
+        data.workflowName is string &&
+        data.workflowName.size() >= 1 &&
+        data.workflowName.size() <= 120 &&
+        isValidBuildStatus(data.status) &&
+        data.buildDuration is string &&
+        data.buildDuration.size() >= 1 &&
+        data.buildDuration.size() <= 32 &&
+        (!('appIconUrl' in data) || isValidHttpsUrl(data.appIconUrl, 1024)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidBuildLog(data, userId, logId) {
+      return data.keys().hasAll([
+          'id',
+          'ownerId',
+          'buildNumber',
+          'repositoryId',
+          'repositoryName',
+          'branch',
+          'stack',
+          'status',
+          'duration',
+          'steps',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id',
+          'ownerId',
+          'buildNumber',
+          'repositoryId',
+          'repositoryName',
+          'branch',
+          'stack',
+          'status',
+          'duration',
+          'steps',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.id == logId &&
+        isValidId(data.ownerId) &&
+        data.ownerId == userId &&
+        data.ownerId == request.auth.uid &&
+        data.buildNumber is int &&
+        data.buildNumber >= 1 &&
+        isValidId(data.repositoryId) &&
+        data.repositoryName is string &&
+        data.repositoryName.size() >= 1 &&
+        data.repositoryName.size() <= 120 &&
+        data.branch is string &&
+        data.branch.size() >= 1 &&
+        data.branch.size() <= 100 &&
+        isValidStack(data.stack) &&
+        isValidBuildStatus(data.status) &&
+        data.duration is string &&
+        data.duration.size() >= 1 &&
+        data.duration.size() <= 32 &&
+        data.steps is list &&
+        data.steps.size() >= 1 &&
+        data.steps.size() <= 20 &&
+        data.steps[0] is string &&
+        data.steps[0].size() <= 200 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    // Users Collection (Owner-isolated PII, Server-Controlled Subscription Tier)
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isOwner(userId);
+      allow list: if false;
+
+      allow create: if isVerifiedUser() &&
+        isValidId(userId) &&
+        isOwner(userId) &&
+        isValidUserProfile(incoming(), userId) &&
+        incoming().subscriptionTier == 'free' &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser() &&
+        isValidId(userId) &&
+        isOwner(userId) &&
+        isValidUserProfile(incoming(), userId) &&
+        incoming().uid == existing().uid &&
+        incoming().subscriptionTier == existing().subscriptionTier &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'displayHandle',
+          'avatarUrl',
+          'preferredLocale',
+          'updatedAt'
+        ]);
+
+      allow delete: if isValidId(userId) &&
+        isOwner(userId);
+
+      // Repositories Subcollection (Master Gate verifies parent /users/{userId})
+      match /repositories/{repoId} {
+        allow get: if isValidId(userId) &&
+          isValidId(repoId) &&
+          isOwner(userId) &&
+          exists(/databases/$(database)/documents/users/$(userId));
+
+        allow list: if isSignedIn() &&
+          request.auth.uid == userId &&
+          resource.data.ownerId == request.auth.uid;
+
+        allow create: if isVerifiedUser() &&
+          isValidId(userId) &&
+          isValidId(repoId) &&
+          isOwner(userId) &&
+          isValidRepository(incoming(), userId, repoId) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          exists(/databases/$(database)/documents/users/$(userId));
+
+        allow update: if isVerifiedUser() &&
+          isValidId(userId) &&
+          isValidId(repoId) &&
+          isOwner(userId) &&
+          isValidRepository(incoming(), userId, repoId) &&
+          exists(/databases/$(database)/documents/users/$(userId)) &&
+          incoming().id == existing().id &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          (
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'buildDuration', 'updatedAt']) ||
+            incoming().diff(existing()).affectedKeys().hasOnly(['appIconUrl', 'updatedAt']) ||
+            incoming().diff(existing()).affectedKeys().hasOnly(['name', 'repoUrl', 'branch', 'workflowName', 'updatedAt'])
+          );
+
+        allow delete: if isValidId(userId) &&
+          isValidId(repoId) &&
+          isOwner(userId);
+      }
+
+      // BuildLogs Subcollection (Master Gate + Terminal State Locking)
+      match /buildLogs/{logId} {
+        allow get: if isValidId(userId) &&
+          isValidId(logId) &&
+          isOwner(userId) &&
+          exists(/databases/$(database)/documents/users/$(userId));
+
+        allow list: if isSignedIn() &&
+          request.auth.uid == userId &&
+          resource.data.ownerId == request.auth.uid;
+
+        allow create: if isVerifiedUser() &&
+          isValidId(userId) &&
+          isValidId(logId) &&
+          isOwner(userId) &&
+          isValidBuildLog(incoming(), userId, logId) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          exists(/databases/$(database)/documents/users/$(userId));
+
+        allow update: if isVerifiedUser() &&
+          isValidId(userId) &&
+          isValidId(logId) &&
+          isOwner(userId) &&
+          isValidBuildLog(incoming(), userId, logId) &&
+          exists(/databases/$(database)/documents/users/$(userId)) &&
+          existing().status == 'running' &&
+          incoming().id == existing().id &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().buildNumber == existing().buildNumber &&
+          incoming().repositoryId == existing().repositoryId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'duration', 'steps', 'updatedAt']);
+
+        allow delete: if isValidId(userId) &&
+          isValidId(logId) &&
+          isOwner(userId);
+      }
+    }
+  }
+}

@@ -1,0 +1,143 @@
+{
+  "@@locale": "en",
+  "appTitle": "Forge Command",
+  "loginTagline": "Your engineering workspace, ready wherever you deploy.",
+  "continueWithGithub": "Continue with GitHub",
+  "termsOfService": "Terms of Service",
+  "privacyPolicy": "Privacy Policy",
+  "termsSummary": "Forge Command provides a mobile engineering interface for monitoring repositories and release pipelines. By signing in with GitHub, you agree to use the workspace solely for authorized repositories and in accordance with applicable platform policies.",
+  "privacySummary": "Forge Command respects your developer privacy. When connected, only your public profile identifier and authorized repository metadata are displayed locally on your device. No credentials or source code are stored by this preview interface.",
+  "close": "Close",
+  "authorizeTitle": "Authorize Forge Command",
+  "githubAccountPreview": "GitHub account preview",
+  "requestedPermissions": "Requested permissions",
+  "permissionProfile": "Read profile identity and email address",
+  "permissionRepos": "View repository and workflow status",
+  "authorizeAndContinue": "Authorize & Continue",
+  "cancel": "Cancel",
+  "githubLabel": "GitHub",
+  "accountAndSignOutTooltip": "Account & Sign Out",
+  "flutterStack": "Flutter",
+  "kotlinStack": "Kotlin",
+  "flutterRepositories": "Flutter Repositories",
+  "kotlinRepositories": "Kotlin Repositories",
+  "repositoriesCount": "{count} repositories",
+  "@repositoriesCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "statusSucceeded": "Succeeded",
+  "statusRunning": "Running",
+  "statusFailed": "Failed",
+  "buildAction": "Build",
+  "buildingAction": "Building…",
+  "triggerWorkflow": "Trigger Workflow",
+  "triggerWorkflowSubtitle": "Start a simulated {stack} build for this repository.",
+  "@triggerWorkflowSubtitle": {
+    "placeholders": {
+      "stack": {
+        "type": "String"
+      }
+    }
+  },
+  "repositoryLabel": "Repository",
+  "branchLabel": "Branch",
+  "pipelineLabel": "Pipeline",
+  "startBuild": "Start Build",
+  "githubSessionConnected": "GitHub Session Connected",
+  "githubAccountConnected": "GitHub Account Connected",
+  "switchGithubAccount": "Switch GitHub Account",
+  "signOut": "Sign Out",
+  "navHome": "Home",
+  "navHistory": "History",
+  "navSettings": "Settings",
+  "buildHistory": "Build History",
+  "runsCount": "{count} runs",
+  "@runsCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "settingsTitle": "Settings",
+  "manageAccount": "Manage",
+  "languageSection": "Language",
+  "appLanguageTitle": "App Language",
+  "appLanguageSubtitle": "Choose your preferred display language",
+  "languageEnglish": "English",
+  "languageArabic": "العربية",
+  "workflowPreferences": "Workflow Preferences",
+  "buildNotificationsTitle": "Build Notifications",
+  "buildNotificationsSubtitle": "Alert when runs succeed or fail",
+  "autoRefreshTitle": "Auto-Refresh Status",
+  "autoRefreshSubtitle": "Keep pipeline states updated",
+  "compactLogsTitle": "Compact Console Output",
+  "compactLogsSubtitle": "Hide verbose package resolution lines",
+  "accountAndDataSection": "Account & Data",
+  "deleteAccountTitle": "Delete Account & Data",
+  "deleteAccountSubtitle": "Permanently delete your account, repositories, and data",
+  "deleteAccountConfirmTitle": "Delete Account & Data",
+  "deleteAccountConfirmBody": "This permanently deletes your Firebase Auth account and erases your profile, linked repositories, build history, uploaded icons, and local preferences.",
+  "deleteBulletSession": "Permanently delete your GitHub & Firebase Auth session",
+  "deleteBulletPrefs": "Erase your profile and linked repositories from Firestore",
+  "deleteBulletHistory": "Remove build logs, app icons, and local preferences",
+  "confirmDeleteAccount": "Permanently Delete",
+  "accountDeletedMessage": "Your account and all associated data have been deleted.",
+  "justNow": "Just now",
+  "minutesAgo": "{count}m ago",
+  "@minutesAgo": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "hoursAgo": "{count}h ago",
+  "@hoursAgo": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "daysAgo": "{count}d ago",
+  "@daysAgo": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "subscriptionSection": "Subscription",
+  "subscriptionTierLabel": "Current Plan",
+  "tierFree": "Free",
+  "tierVip": "VIP",
+  "tierFreeDescription": "Standard build queue and repository linking",
+  "tierVipDescription": "Priority build runners and unlimited workspaces",
+  "linkRepositoryAction": "Link Repo",
+  "linkRepositoryTitle": "Link GitHub Repository",
+  "repositoryNameLabel": "Repository Name",
+  "repositoryNameHint": "forge-mobile-client",
+  "repositoryUrlLabel": "GitHub Repository URL",
+  "repositoryUrlHint": "https://github.com/owner/repository",
+  "defaultBranchLabel": "Default Branch",
+  "techStackLabel": "Technology",
+  "appIconLabel": "App Icon (Optional)",
+  "uploadIconAction": "Upload Icon",
+  "changeIconAction": "Change Icon",
+  "saveRepositoryAction": "Link Repository",
+  "invalidGithubUrlError": "Enter a valid https://github.com/owner/repo URL",
+  "invalidRepoNameError": "Enter a repository name",
+  "iconUploadedMessage": "App icon saved to Storage",
+  "repoLinkedMessage": "Repository linked to your workspace",
+  "deletingAccountAction": "Deleting Account…",
+  "githubProviderDisabledError": "Enable GitHub Sign-In in Firebase Console (Authentication → Sign-in method).",
+  "reauthCancelledError": "Please re-authenticate with GitHub to confirm account deletion.",
+  "popupBlockedError": "Please allow popups in your browser and try again.",
+  "firebaseAccountConnected": "Firebase Session Connected",
+  "firebaseSyncError": "Unable to sync with Firebase. Please try again."
+}
