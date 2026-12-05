@@ -33,7 +33,7 @@ function installFirestoreProxyFetchTransport(): void {
     `${window.location.origin}/v1/projects/${firebaseConfig.projectId}/databases/${databaseId}/`,
   ];
 
-  window.fetch = async (
+  const patchedFetch = async (
     input: RequestInfo | URL,
     init?: RequestInit
   ): Promise<Response> => {
@@ -97,6 +97,21 @@ function installFirestoreProxyFetchTransport(): void {
       credentials: init?.credentials,
     });
   };
+
+  try {
+    const descriptor = Object.getOwnPropertyDescriptor(window, 'fetch');
+    if (descriptor && descriptor.configurable === false && !descriptor.writable && !descriptor.set) {
+      // Fall back to direct same-origin /v1/projects Express proxy when window.fetch is locked.
+      return;
+    }
+    Object.defineProperty(window, 'fetch', {
+      configurable: true,
+      writable: true,
+      value: patchedFetch,
+    });
+  } catch {
+    // Fall back gracefully to direct same-origin /v1/projects Express proxy.
+  }
 }
 
 installFirestoreProxyFetchTransport();
