@@ -11,7 +11,7 @@ enum AccountAction {
 /// Modal sheet for managing the connected Firebase session.
 Future<AccountAction?> showAccountMenuSheet(
   BuildContext context, {
-  UserProfile profile = UserProfile.previewDefault,
+  UserProfile profile = UserProfile.empty,
 }) {
   return showModalBottomSheet<AccountAction>(
     context: context,

@@ -1,15 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Link2, LogOut, Plus } from 'lucide-react';
+import { FolderGit2, Link2, LogOut, Plus, RefreshCw } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import { useFirebaseAuth } from '../contexts/FirebaseContext';
+import type { BuildLogEntry } from '../data/mockBuildHistory';
 import {
-  INITIAL_BUILD_HISTORY,
-  type BuildLogEntry,
-} from '../data/mockBuildHistory';
-import {
+  createProfileFromFirebaseUser,
   getHandleInitials,
-  INITIAL_MOCK_REPOSITORIES,
-  PREVIEW_DEFAULT_PROFILE,
   type RepositoryItem,
   type TechStack,
   type UserProfile,
@@ -22,8 +18,14 @@ import {
   subscribeFirebaseBuildLogs,
   subscribeFirebaseProfile,
   subscribeFirebaseRepositories,
+  syncGitHubWorkspace,
   updateFirebaseRepositoryIcon,
 } from '../services/firebaseWorkspace';
+import {
+  dispatchApkBuildWorkflow,
+  downloadGitHubApkArtifact,
+  pollGitHubWorkflowRun,
+} from '../services/githubApi';
 import { BottomSheet } from './BottomSheet';
 import {
   type DashboardTab,
@@ -48,37 +50,54 @@ export function DashboardScreen({
   onSignOut,
   onAccountDeleted,
 }: DashboardScreenProps) {
-  const { user: firebaseUser, isAuthReady } = useFirebaseAuth();
-  const { t, isRtl } = useLocale();
+  const {
+    user: firebaseUser,
+    isAuthReady,
+    githubAccessToken,
+    refreshGithubAccessToken,
+  } = useFirebaseAuth();
+  const { locale, t, isRtl } = useLocale();
   const [activeTab, setActiveTab] = useState<DashboardTab>('home');
   const [selectedStack, setSelectedStack] = useState<TechStack>('flutter');
-  const [profile, setProfile] = useState<UserProfile>(PREVIEW_DEFAULT_PROFILE);
-  const [repositories, setRepositories] = useState<RepositoryItem[]>(
-    INITIAL_MOCK_REPOSITORIES
+  const [profile, setProfile] = useState<UserProfile>(() =>
+    createProfileFromFirebaseUser(firebaseUser, locale)
   );
-  const [buildHistory, setBuildHistory] = useState<BuildLogEntry[]>(
-    INITIAL_BUILD_HISTORY
-  );
-  const [pendingBuildRepo, setPendingBuildRepo] = useState<RepositoryItem | null>(null);
+  const [repositories, setRepositories] = useState<RepositoryItem[]>([]);
+  const [buildHistory, setBuildHistory] = useState<BuildLogEntry[]>([]);
+  const [isLoadingRepos, setIsLoadingRepos] = useState(true);
+  const [isSyncingGithub, setIsSyncingGithub] = useState(false);
+  const [pendingBuildRepo, setPendingBuildRepo] =
+    useState<RepositoryItem | null>(null);
   const [linkRepoSheetOpen, setLinkRepoSheetOpen] = useState(false);
   const [isLinkingRepo, setIsLinkingRepo] = useState(false);
   const [uploadingRepoId, setUploadingRepoId] = useState<string | null>(null);
+  const [downloadingEntryId, setDownloadingEntryId] = useState<string | null>(
+    null
+  );
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [accountSheetOpen, setAccountSheetOpen] = useState(false);
-  const nextBuildNumberRef = useRef(149);
+  const nextBuildNumberRef = useRef(1);
+  const hasAutoSelectedStackRef = useRef(false);
   const timeoutsRef = useRef<Set<number>>(new Set());
+  const pollIntervalsRef = useRef<Set<number>>(new Set());
 
   useEffect(() => {
     const timers = timeoutsRef.current;
+    const intervals = pollIntervalsRef.current;
     return () => {
       timers.forEach((id) => window.clearTimeout(id));
       timers.clear();
+      intervals.forEach((id) => window.clearInterval(id));
+      intervals.clear();
     };
   }, []);
 
   // Real-time Firestore listeners (only attached once Firebase Auth is ready & authenticated)
   useEffect(() => {
     if (!isAuthReady || !firebaseUser) return;
+
+    setProfile(createProfileFromFirebaseUser(firebaseUser, locale));
+    setIsLoadingRepos(true);
 
     const unsubProfile = subscribeFirebaseProfile(firebaseUser.uid, (nextProfile) => {
       setProfile(nextProfile);
@@ -87,17 +106,24 @@ export function DashboardScreen({
       firebaseUser.uid,
       (nextRepos) => {
         setRepositories(nextRepos);
+        setIsLoadingRepos(false);
+        if (!hasAutoSelectedStackRef.current && nextRepos.length > 0) {
+          hasAutoSelectedStackRef.current = true;
+          const hasFlutter = nextRepos.some((repo) => repo.stack === 'flutter');
+          const hasKotlin = nextRepos.some((repo) => repo.stack === 'kotlin');
+          if (!hasFlutter && hasKotlin) {
+            setSelectedStack('kotlin');
+          }
+        }
       }
     );
     const unsubLogs = subscribeFirebaseBuildLogs(firebaseUser.uid, (nextLogs) => {
-      if (nextLogs.length > 0) {
-        setBuildHistory(nextLogs);
-        const maxNum = nextLogs.reduce(
-          (acc, item) => Math.max(acc, item.buildNumber),
-          148
-        );
-        nextBuildNumberRef.current = Math.max(nextBuildNumberRef.current, maxNum + 1);
-      }
+      setBuildHistory(nextLogs);
+      const maxNum = nextLogs.reduce(
+        (acc, item) => Math.max(acc, item.buildNumber),
+        0
+      );
+      nextBuildNumberRef.current = Math.max(1, maxNum + 1);
     });
 
     return () => {
@@ -105,7 +131,7 @@ export function DashboardScreen({
       unsubRepos();
       unsubLogs();
     };
-  }, [isAuthReady, firebaseUser]);
+  }, [isAuthReady, firebaseUser, locale]);
 
   const showToast = useCallback((message: string) => {
     setToastMessage(message);
@@ -119,6 +145,60 @@ export function DashboardScreen({
   const filteredRepositories = useMemo(
     () => repositories.filter((repo) => repo.stack === selectedStack),
     [repositories, selectedStack]
+  );
+
+  const latestApkByRepoName = useMemo(() => {
+    const map = new Map<string, BuildLogEntry>();
+    for (const entry of buildHistory) {
+      if (
+        entry.status === 'succeeded' &&
+        entry.artifactId &&
+        entry.repoUrl &&
+        !map.has(entry.repositoryName)
+      ) {
+        map.set(entry.repositoryName, entry);
+      }
+    }
+    return map;
+  }, [buildHistory]);
+
+  const handleSyncGithub = useCallback(
+    async (withReauth = false) => {
+      if (!firebaseUser || isSyncingGithub) return;
+      setIsSyncingGithub(true);
+      try {
+        let token = githubAccessToken;
+        if (withReauth && !token) {
+          token = await refreshGithubAccessToken();
+        }
+        const syncedCount = await syncGitHubWorkspace(firebaseUser, locale, token);
+        showToast(t.githubSyncedMessage(syncedCount));
+      } catch (error) {
+        const code =
+          typeof error === 'object' && error !== null && 'code' in error
+            ? String((error as { code?: unknown }).code)
+            : '';
+        if (code === 'auth/popup-blocked') {
+          showToast(t.popupBlockedError);
+        } else if (
+          code !== 'auth/popup-closed-by-user' &&
+          code !== 'auth/cancelled-popup-request'
+        ) {
+          showToast(t.firebaseSyncError);
+        }
+      } finally {
+        setIsSyncingGithub(false);
+      }
+    },
+    [
+      firebaseUser,
+      githubAccessToken,
+      isSyncingGithub,
+      locale,
+      refreshGithubAccessToken,
+      showToast,
+      t,
+    ]
   );
 
   const handleCreateLinkedRepo = useCallback(
@@ -153,44 +233,253 @@ export function DashboardScreen({
     [firebaseUser, showToast, t.firebaseSyncError, t.iconUploadedMessage, uploadingRepoId]
   );
 
+  const handleDownloadApk = useCallback(
+    async (entry: BuildLogEntry) => {
+      if (!entry.artifactId || !entry.repoUrl || downloadingEntryId) return;
+      setDownloadingEntryId(entry.id);
+      try {
+        let token = githubAccessToken;
+        if (!token) {
+          token = await refreshGithubAccessToken();
+        }
+        if (!token) {
+          showToast(t.githubTokenRequiredError);
+          return;
+        }
+        const filename = await downloadGitHubApkArtifact({
+          repoUrl: entry.repoUrl,
+          artifactId: entry.artifactId,
+          artifactName: entry.artifactName,
+          accessToken: token,
+        });
+        showToast(t.apkDownloadedMessage(filename));
+      } catch (error) {
+        const msg = error instanceof Error ? error.message : String(error);
+        if (msg === 'GITHUB_TOKEN_REQUIRED') {
+          showToast(t.githubTokenRequiredError);
+        } else if (msg === 'GITHUB_WORKFLOW_PERMISSION_DENIED') {
+          showToast(t.githubWorkflowPermissionError);
+        } else {
+          showToast(t.firebaseSyncError);
+        }
+      } finally {
+        setDownloadingEntryId(null);
+      }
+    },
+    [
+      downloadingEntryId,
+      githubAccessToken,
+      refreshGithubAccessToken,
+      showToast,
+      t,
+    ]
+  );
+
   const handleConfirmBuild = useCallback(async () => {
     if (!pendingBuildRepo || !firebaseUser) return;
     const targetRepo = pendingBuildRepo;
     const buildNum = nextBuildNumberRef.current++;
     setPendingBuildRepo(null);
 
+    let token = githubAccessToken;
+    if (!token) {
+      try {
+        token = await refreshGithubAccessToken();
+      } catch (error) {
+        const code =
+          typeof error === 'object' && error !== null && 'code' in error
+            ? String((error as { code?: unknown }).code)
+            : '';
+        if (code === 'auth/popup-blocked') {
+          showToast(t.popupBlockedError);
+        } else {
+          showToast(t.githubTokenRequiredError);
+        }
+        return;
+      }
+    }
+
+    if (!token) {
+      showToast(t.githubTokenRequiredError);
+      return;
+    }
+
+    const runDispatch = (activeToken: string) =>
+      dispatchApkBuildWorkflow({
+        repoUrl: targetRepo.repoUrl,
+        branch: targetRepo.branch,
+        stack: targetRepo.stack,
+        accessToken: activeToken,
+      });
+
+    let dispatched;
+    try {
+      dispatched = await runDispatch(token);
+    } catch (firstError) {
+      const firstMsg =
+        firstError instanceof Error ? firstError.message : String(firstError);
+      if (
+        firstMsg === 'GITHUB_WORKFLOW_SCOPE_REQUIRED' ||
+        firstMsg === 'GITHUB_TOKEN_EXPIRED'
+      ) {
+        try {
+          const refreshedToken = await refreshGithubAccessToken();
+          if (!refreshedToken) {
+            showToast(t.githubWorkflowScopeError);
+            return;
+          }
+          token = refreshedToken;
+          dispatched = await runDispatch(token);
+        } catch (retryError) {
+          const retryCode =
+            typeof retryError === 'object' &&
+            retryError !== null &&
+            'code' in retryError
+              ? String((retryError as { code?: unknown }).code)
+              : '';
+          const retryMsg =
+            retryError instanceof Error ? retryError.message : String(retryError);
+          if (retryCode === 'auth/popup-blocked') {
+            showToast(t.popupBlockedError);
+          } else if (retryMsg === 'GITHUB_WORKFLOW_SCOPE_REQUIRED') {
+            showToast(t.githubWorkflowScopeError);
+          } else if (retryMsg === 'GITHUB_WORKFLOW_PERMISSION_DENIED') {
+            showToast(t.githubWorkflowPermissionError);
+          } else if (retryMsg === 'GITHUB_ACTIONS_DISABLED') {
+            showToast(t.githubActionsDisabledError);
+          } else if (retryMsg === 'GITHUB_TOKEN_REQUIRED') {
+            showToast(t.githubTokenRequiredError);
+          } else {
+            showToast(t.firebaseSyncError);
+          }
+          return;
+        }
+      } else if (firstMsg === 'GITHUB_TOKEN_REQUIRED') {
+        showToast(t.githubTokenRequiredError);
+        return;
+      } else if (firstMsg === 'GITHUB_WORKFLOW_PERMISSION_DENIED') {
+        showToast(t.githubWorkflowPermissionError);
+        return;
+      } else if (firstMsg === 'GITHUB_ACTIONS_DISABLED') {
+        showToast(t.githubActionsDisabledError);
+        return;
+      } else {
+        showToast(t.firebaseSyncError);
+        return;
+      }
+    }
+
+    showToast(
+      dispatched.workflowAutoInstalled
+        ? t.workflowAutoConfiguredMessage
+        : t.workflowDispatchedMessage
+    );
+
+    const initialSteps = [
+      `Workflow: ${dispatched.workflowName}`,
+      `Branch: ${dispatched.branch}`,
+      dispatched.workflowAutoInstalled
+        ? 'Installed cached APK build workflow (.github/workflows/forge-apk-build.yml)'
+        : 'Dispatched APK build on GitHub Actions',
+      'Waiting for GitHub Actions runner…',
+    ];
+
     let createdLogId: string;
     try {
       createdLogId = await startFirebaseBuildRun(
         firebaseUser.uid,
         targetRepo,
-        buildNum
+        buildNum,
+        initialSteps
       );
     } catch {
       showToast(t.firebaseSyncError);
       return;
     }
 
-    const initialSteps = [
-      `Checked out ${targetRepo.branch}`,
-      `Initialized ${targetRepo.stack === 'flutter' ? 'Flutter' : 'Kotlin'} toolchain`,
-      `Running ${targetRepo.workflowName}…`,
-    ];
+    let knownRunId: number | undefined;
+    let lastSignature = '';
+    let pollAttempts = 0;
+    const maxPolls = 180; // Up to ~16.5 minutes of real CI monitoring
 
-    const timerId = window.setTimeout(() => {
-      timeoutsRef.current.delete(timerId);
-      void completeFirebaseBuildRun(
-        firebaseUser.uid,
-        targetRepo,
-        createdLogId,
-        'succeeded',
-        '1m 42s',
-        [...initialSteps, `Completed ${targetRepo.workflowName} cleanly`]
-      ).catch((err) => console.error(err));
-    }, 2000);
+    const stopPolling = (intervalId: number) => {
+      window.clearInterval(intervalId);
+      pollIntervalsRef.current.delete(intervalId);
+    };
 
-    timeoutsRef.current.add(timerId);
-  }, [firebaseUser, pendingBuildRepo, showToast, t.firebaseSyncError]);
+    const runPollTick = async (intervalId: number) => {
+      pollAttempts += 1;
+      if (pollAttempts > maxPolls) {
+        stopPolling(intervalId);
+        return;
+      }
+
+      try {
+        const snapshot = await pollGitHubWorkflowRun({
+          owner: dispatched.owner,
+          repo: dispatched.repo,
+          branch: dispatched.branch,
+          workflowName: dispatched.workflowName,
+          dispatchedAtMs: dispatched.dispatchedAtMs,
+          knownRunId,
+          accessToken: token,
+        });
+
+        if (snapshot.githubRunId) {
+          knownRunId = snapshot.githubRunId;
+        }
+
+        const sig = `${snapshot.status}|${snapshot.done}|${snapshot.steps.join(';')}|${snapshot.artifact?.id ?? ''}`;
+        if (snapshot.found && (sig !== lastSignature || snapshot.done)) {
+          lastSignature = sig;
+          await completeFirebaseBuildRun(
+            firebaseUser.uid,
+            targetRepo,
+            createdLogId,
+            snapshot.status,
+            snapshot.duration,
+            snapshot.steps,
+            {
+              githubRunId: snapshot.githubRunId,
+              runUrl: snapshot.runUrl,
+              artifactId: snapshot.artifact?.id,
+              artifactName: snapshot.artifact?.name,
+              artifactSizeBytes: snapshot.artifact?.sizeInBytes,
+            }
+          );
+        }
+
+        if (snapshot.done) {
+          stopPolling(intervalId);
+          if (snapshot.status === 'succeeded' && snapshot.artifact) {
+            showToast(t.apkReadyToast(snapshot.artifact.name));
+          } else if (snapshot.status === 'failed') {
+            showToast(t.buildFailedMessage(targetRepo.name));
+          }
+        }
+      } catch {
+        // Keep polling on transient network blips until maxPolls.
+      }
+    };
+
+    const intervalId = window.setInterval(() => {
+      void runPollTick(intervalId);
+    }, 5500);
+    pollIntervalsRef.current.add(intervalId);
+
+    const initialDelayId = window.setTimeout(() => {
+      timeoutsRef.current.delete(initialDelayId);
+      void runPollTick(intervalId);
+    }, 2500);
+    timeoutsRef.current.add(initialDelayId);
+  }, [
+    firebaseUser,
+    githubAccessToken,
+    pendingBuildRepo,
+    refreshGithubAccessToken,
+    showToast,
+    t,
+  ]);
 
   const handleSignOutAction = useCallback(() => {
     setAccountSheetOpen(false);
@@ -253,10 +542,12 @@ export function DashboardScreen({
         <div className="flex shrink-0 items-center gap-1.5">
           <div
             className="flex items-center gap-1.5 px-2 text-[12.5px] font-medium text-[#94A0B2]"
-            title={t.firebaseAccountConnected}
+            title={t.githubAccountConnected}
           >
             <Link2 className="h-3.5 w-3.5 text-[#4ADE80]" aria-hidden="true" />
-            <span className="whitespace-nowrap">Firebase</span>
+            <span dir="ltr" className="max-w-[110px] truncate whitespace-nowrap">
+              {displayHandle}
+            </span>
           </div>
 
           <button
@@ -295,14 +586,35 @@ export function DashboardScreen({
                 </span>
               </div>
 
-              <button
-                type="button"
-                onClick={() => setLinkRepoSheetOpen(true)}
-                className="flex min-h-[40px] shrink-0 cursor-pointer items-center gap-1.5 rounded-xl px-2.5 text-[13px] font-semibold text-[#E88642] transition-colors duration-150 hover:bg-white/5 hover:text-[#F4A268] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E88642]"
-              >
-                <Plus className="h-4 w-4" aria-hidden="true" />
-                <span className="whitespace-nowrap">{t.linkRepositoryAction}</span>
-              </button>
+              <div className="flex shrink-0 items-center gap-1">
+                <button
+                  type="button"
+                  disabled={isSyncingGithub}
+                  onClick={() => {
+                    void handleSyncGithub(!githubAccessToken);
+                  }}
+                  title={t.syncGithubAction}
+                  aria-label={t.syncGithubAction}
+                  className="flex min-h-[40px] cursor-pointer items-center gap-1.5 rounded-xl px-2.5 text-[12.5px] font-semibold text-[#94A0B2] transition-colors duration-150 hover:bg-white/5 hover:text-[#F4F6F9] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E88642] disabled:cursor-default disabled:opacity-60"
+                >
+                  <RefreshCw
+                    className={`h-3.5 w-3.5 ${isSyncingGithub ? 'animate-spin text-[#E88642]' : ''}`}
+                    aria-hidden="true"
+                  />
+                  <span className="whitespace-nowrap">
+                    {isSyncingGithub ? t.syncingGithubAction : t.syncGithubAction}
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setLinkRepoSheetOpen(true)}
+                  className="flex min-h-[40px] shrink-0 cursor-pointer items-center gap-1.5 rounded-xl px-2.5 text-[13px] font-semibold text-[#E88642] transition-colors duration-150 hover:bg-white/5 hover:text-[#F4A268] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E88642]"
+                >
+                  <Plus className="h-4 w-4" aria-hidden="true" />
+                  <span className="whitespace-nowrap">{t.linkRepositoryAction}</span>
+                </button>
+              </div>
             </div>
           </div>
 
@@ -316,17 +628,79 @@ export function DashboardScreen({
                 transition={{ duration: 0.14, ease: [0.16, 1, 0.3, 1] }}
                 className="flex flex-col gap-3"
               >
-                {filteredRepositories.map((repo) => (
-                  <RepositoryCard
-                    key={repo.id}
-                    repository={repo}
-                    isUploadingIcon={uploadingRepoId === repo.id}
-                    onUploadIcon={(target, file) => {
-                      void handleUploadRepoIcon(target, file);
-                    }}
-                    onTriggerBuild={setPendingBuildRepo}
-                  />
-                ))}
+                {isLoadingRepos ? (
+                  <div className="space-y-3" aria-busy="true">
+                    <div className="h-[118px] w-full animate-pulse rounded-[16px] border border-white/8 bg-[#12161F]" />
+                    <div className="h-[118px] w-full animate-pulse rounded-[16px] border border-white/8 bg-[#12161F]" />
+                  </div>
+                ) : filteredRepositories.length === 0 ? (
+                  <div className="rounded-[16px] border border-white/8 bg-[#12161F] p-6 text-center">
+                    <div className="mx-auto flex h-11 w-11 items-center justify-center rounded-[12px] border border-white/10 bg-[#181D28] text-[#94A0B2]">
+                      <FolderGit2 className="h-5 w-5" aria-hidden="true" />
+                    </div>
+                    <h3 className="mt-3.5 text-[15px] font-semibold text-[#F4F6F9]">
+                      {t.emptyReposTitle(
+                        selectedStack === 'flutter'
+                          ? t.flutterStack
+                          : t.kotlinStack
+                      )}
+                    </h3>
+                    <p className="mt-1.5 text-[13px] leading-[1.5] text-[#7D899C]">
+                      {t.emptyReposSubtitle}
+                    </p>
+                    <div className="mt-4 flex flex-wrap items-center justify-center gap-2.5">
+                      <button
+                        type="button"
+                        disabled={isSyncingGithub}
+                        onClick={() => {
+                          void handleSyncGithub(true);
+                        }}
+                        className="flex h-[42px] cursor-pointer items-center justify-center gap-2 rounded-[12px] border border-white/14 bg-[#181D28] px-4 text-[13px] font-semibold text-[#F4F6F9] transition-colors duration-150 hover:bg-[#1F2634] disabled:opacity-60"
+                      >
+                        <RefreshCw
+                          className={`h-3.5 w-3.5 ${isSyncingGithub ? 'animate-spin' : ''}`}
+                          aria-hidden="true"
+                        />
+                        <span>
+                          {!githubAccessToken
+                            ? t.refreshPrivateReposAction
+                            : t.syncGithubAction}
+                        </span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setLinkRepoSheetOpen(true)}
+                        className="flex h-[42px] cursor-pointer items-center justify-center gap-1.5 rounded-[12px] bg-[#F4F6F9] px-4 text-[13px] font-semibold text-[#0A0D12] transition-colors duration-150 hover:bg-white"
+                      >
+                        <Plus className="h-4 w-4" aria-hidden="true" />
+                        <span>{t.linkRepositoryAction}</span>
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  filteredRepositories.map((repo) => {
+                    const latestApk = latestApkByRepoName.get(repo.name);
+                    return (
+                      <RepositoryCard
+                        key={repo.id}
+                        repository={repo}
+                        latestApkEntry={latestApk}
+                        isUploadingIcon={uploadingRepoId === repo.id}
+                        isDownloadingApk={
+                          Boolean(latestApk) &&
+                          downloadingEntryId === latestApk?.id
+                        }
+                        onDownloadApk={(entry) => {
+                          void handleDownloadApk(entry);
+                        }}
+                        onUploadIcon={(target, file) => {
+                          void handleUploadRepoIcon(target, file);
+                        }}
+                        onTriggerBuild={setPendingBuildRepo}
+                      />
+                    );
+                  })
+                )}
               </motion.div>
             </AnimatePresence>
           </main>
@@ -336,7 +710,13 @@ export function DashboardScreen({
           aria-hidden={activeTab !== 'history'}
           className={activeTab === 'history' ? 'h-full' : 'hidden'}
         >
-          <HistoryTab entries={buildHistory} />
+          <HistoryTab
+            entries={buildHistory}
+            downloadingEntryId={downloadingEntryId}
+            onDownloadApk={(entry) => {
+              void handleDownloadApk(entry);
+            }}
+          />
         </div>
 
         <div
@@ -423,7 +803,7 @@ export function DashboardScreen({
                 }}
                 className="flex h-[50px] w-full cursor-pointer items-center justify-center rounded-[14px] bg-[#F4F6F9] font-['Plus_Jakarta_Sans','IBM_Plex_Sans_Arabic',sans-serif] text-[15px] font-semibold text-[#0A0D12] transition-all duration-150 hover:bg-white active:scale-[0.985] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E88642]"
               >
-                {t.startBuild}
+                {t.startApkBuild}
               </button>
               <button
                 type="button"
@@ -441,11 +821,20 @@ export function DashboardScreen({
       <BottomSheet
         isOpen={accountSheetOpen}
         onClose={() => setAccountSheetOpen(false)}
-        title="Firebase"
+        title="GitHub"
       >
         <div className="flex items-center gap-3.5">
-          <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-[12px] border border-white/14 bg-[#181D28] font-['Plus_Jakarta_Sans',sans-serif] text-[14px] font-bold text-[#F4F6F9]">
-            {getHandleInitials(profile.githubUsername)}
+          <div className="flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-[12px] border border-white/14 bg-[#181D28] font-['Plus_Jakarta_Sans',sans-serif] text-[14px] font-bold text-[#F4F6F9]">
+            {profile.avatarUrl ? (
+              <img
+                src={profile.avatarUrl}
+                alt={displayHandle}
+                referrerPolicy="no-referrer"
+                className="h-full w-full object-cover"
+              />
+            ) : (
+              getHandleInitials(profile.githubUsername)
+            )}
           </div>
           <div>
             <p
@@ -455,7 +844,7 @@ export function DashboardScreen({
               {displayHandle}
             </p>
             <p className="text-[13px] text-[#94A0B2]">
-              {t.firebaseAccountConnected} ·{' '}
+              {t.githubAccountConnected} ·{' '}
               {profile.subscriptionTier === 'vip' ? t.tierVip : t.tierFree}
             </p>
           </div>

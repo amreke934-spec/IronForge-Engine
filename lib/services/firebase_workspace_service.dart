@@ -8,6 +8,7 @@ import '../config/firebase_options.dart';
 import '../models/build_log_entry.dart';
 import '../models/repository_item.dart';
 import '../models/user_profile.dart';
+import 'github_api_service.dart';
 
 /// Exclusive Firebase backend integration for Forge Command:
 /// Firebase Auth (GitHub Sign-In), Cloud Firestore, and Firebase Storage.
@@ -26,7 +27,35 @@ class FirebaseWorkspaceService {
   static const int _maxIconBytes = 2 * 1024 * 1024;
   static const int _firestoreBatchLimit = 400;
 
+  static const Set<String> _legacyMockRepoIds = <String>{
+    'fl-1',
+    'fl-2',
+    'fl-3',
+    'fl-4',
+    'kt-1',
+    'kt-2',
+    'kt-3',
+    'kt-4',
+  };
+
+  static const Set<String> _legacyMockLogIds = <String>{
+    'log-144',
+    'log-145',
+    'log-146',
+    'log-147',
+    'log-148',
+  };
+
   static final RegExp _httpsUrlPattern = RegExp(r'^https://[^\s]+$');
+
+  // Strictly held in runtime memory only — never persisted to local storage or Firestore.
+  static String? _inMemoryGithubAccessToken;
+
+  static String? get githubAccessToken => _inMemoryGithubAccessToken;
+
+  static bool get hasGithubAccessToken =>
+      _inMemoryGithubAccessToken != null &&
+      _inMemoryGithubAccessToken!.isNotEmpty;
 
   static bool get isReady => Firebase.apps.isNotEmpty;
 
@@ -52,18 +81,42 @@ class FirebaseWorkspaceService {
   static GithubAuthProvider _createGitHubProvider() {
     return GithubAuthProvider()
       ..addScope('read:user')
-      ..addScope('user:email');
+      ..addScope('user:email')
+      ..addScope('repo')
+      ..addScope('workflow');
+  }
+
+  static void _captureAccessToken(UserCredential userCredential) {
+    final cred = userCredential.credential;
+    if (cred is OAuthCredential &&
+        cred.accessToken != null &&
+        cred.accessToken!.isNotEmpty) {
+      _inMemoryGithubAccessToken = cred.accessToken;
+    }
   }
 
   static Future<UserCredential> signInWithGitHub() async {
     final provider = _createGitHubProvider();
-    if (kIsWeb) {
-      return _auth.signInWithPopup(provider);
-    }
-    return _auth.signInWithProvider(provider);
+    final result = kIsWeb
+        ? await _auth.signInWithPopup(provider)
+        : await _auth.signInWithProvider(provider);
+    _captureAccessToken(result);
+    return result;
+  }
+
+  static Future<String?> refreshGitHubAccessToken() async {
+    final user = currentUser;
+    if (user == null) return null;
+    final provider = _createGitHubProvider();
+    final result = kIsWeb
+        ? await user.reauthenticateWithPopup(provider)
+        : await user.reauthenticateWithProvider(provider);
+    _captureAccessToken(result);
+    return _inMemoryGithubAccessToken;
   }
 
   static Future<void> signOut() async {
+    _inMemoryGithubAccessToken = null;
     if (!isReady) return;
     await _auth.signOut();
   }
@@ -74,15 +127,18 @@ class FirebaseWorkspaceService {
     return trimmed.substring(0, maxLen);
   }
 
-  static String _sanitizeHandle(User user) {
+  static String _sanitizeHandle(User user, {String? loginOverride}) {
+    final override = loginOverride?.trim() ?? '';
     final display = user.displayName?.trim() ?? '';
     final emailPrefix = user.email?.split('@').first.trim() ?? '';
-    final base = display.isNotEmpty
-        ? display
-        : (emailPrefix.isNotEmpty ? emailPrefix : 'developer');
+    final base = override.isNotEmpty
+        ? override
+        : (display.isNotEmpty
+            ? display
+            : (emailPrefix.isNotEmpty ? emailPrefix : 'github-user'));
     final normalized = base.startsWith('@') ? base : '@$base';
     final clamped = _clampString(normalized, _maxHandleLen);
-    return clamped.isEmpty ? '@developer' : clamped;
+    return clamped.isEmpty ? '@github-user' : clamped;
   }
 
   static String _normalizeExt(String rawExt) {
@@ -134,31 +190,222 @@ class FirebaseWorkspaceService {
     }
 
     await userRef.set(payload);
+  }
 
-    final batch = _firestore.batch();
-    for (final repo in initialMockRepositories.take(4)) {
-      final repoDocId = repo.id.replaceAll(RegExp(r'[^a-zA-Z0-9_-]'), '_');
-      final repoRef = userRef.collection('repositories').doc(repoDocId);
-      batch.set(repoRef, <String, dynamic>{
-        'id': repoDocId,
+  static Future<int> syncGitHubWorkspace(
+    User user, {
+    String preferredLocale = 'en',
+    bool reauthenticateIfMissingToken = false,
+  }) async {
+    if (!isReady) return 0;
+    await ensureUserWorkspace(user, preferredLocale: preferredLocale);
+
+    var token = _inMemoryGithubAccessToken;
+    if (reauthenticateIfMissingToken && (token == null || token.isEmpty)) {
+      token = await refreshGitHubAccessToken();
+    }
+
+    final userRef = _firestore.collection('users').doc(user.uid);
+    final results = await Future.wait([
+      userRef
+          .collection('repositories')
+          .where('ownerId', isEqualTo: user.uid)
+          .limit(100)
+          .get(),
+      userRef
+          .collection('buildLogs')
+          .where('ownerId', isEqualTo: user.uid)
+          .limit(100)
+          .get(),
+      userRef.get(),
+    ]);
+
+    final reposSnap = results[0] as QuerySnapshot<Map<String, dynamic>>;
+    final logsSnap = results[1] as QuerySnapshot<Map<String, dynamic>>;
+    final userSnap = results[2] as DocumentSnapshot<Map<String, dynamic>>;
+
+    final staleRefs = <DocumentReference<Map<String, dynamic>>>[];
+    final existingRepoMap = <String, Map<String, dynamic>>{};
+
+    for (final docSnap in reposSnap.docs) {
+      final data = docSnap.data();
+      final repoUrl = (data['repoUrl'] as String?) ?? '';
+      if (_legacyMockRepoIds.contains(docSnap.id) ||
+          repoUrl.startsWith('https://github.com/alex-chen/')) {
+        staleRefs.add(docSnap.reference);
+      } else {
+        existingRepoMap[docSnap.id] = data;
+      }
+    }
+
+    final existingLogIds = <String>{};
+    for (final docSnap in logsSnap.docs) {
+      if (_legacyMockLogIds.contains(docSnap.id)) {
+        staleRefs.add(docSnap.reference);
+      } else {
+        existingLogIds.add(docSnap.id);
+      }
+    }
+
+    if (staleRefs.isNotEmpty) {
+      await _deleteRefsInChunks(staleRefs);
+    }
+
+    final bundle = await GitHubApiService.fetchSyncBundle(
+      user,
+      accessToken: token,
+    );
+
+    final ghProfile = bundle.profile;
+    final userData = userSnap.data();
+    if (ghProfile != null && userSnap.exists && userData != null) {
+      final nextHandle = _sanitizeHandle(user, loginOverride: ghProfile.login);
+      final rawAvatar = ghProfile.avatarUrl;
+      final nextAvatar = rawAvatar != null &&
+              _httpsUrlPattern.hasMatch(rawAvatar) &&
+              rawAvatar.length <= 512
+          ? rawAvatar
+          : null;
+
+      final profileUpdates = <String, dynamic>{};
+      if (userData['displayHandle'] != nextHandle) {
+        profileUpdates['displayHandle'] = nextHandle;
+      }
+      if (nextAvatar != null && userData['avatarUrl'] != nextAvatar) {
+        profileUpdates['avatarUrl'] = nextAvatar;
+      }
+      if (profileUpdates.isNotEmpty) {
+        profileUpdates['updatedAt'] = FieldValue.serverTimestamp();
+        await userRef.update(profileUpdates);
+      }
+    }
+
+    final idPattern = RegExp(r'^[a-zA-Z0-9_-]+$');
+
+    for (final repo in bundle.repositories) {
+      if (!idPattern.hasMatch(repo.docId) || repo.docId.length > 128) {
+        continue;
+      }
+      final safeUrl = repo.repoUrl.trim();
+      if (!RepositoryItem.isValidGitHubRepoUrl(safeUrl) ||
+          safeUrl.length < 19 ||
+          safeUrl.length > _maxUrlLen) {
+        continue;
+      }
+
+      final repoRef = userRef.collection('repositories').doc(repo.docId);
+      final existing = existingRepoMap[repo.docId];
+      final clampedName = _clampString(repo.name, _maxNameLen);
+      final safeName = clampedName.isEmpty ? 'repository' : clampedName;
+      final clampedBranch = _clampString(repo.branch, _maxBranchLen);
+      final safeBranch = clampedBranch.isEmpty ? 'main' : clampedBranch;
+      final clampedWorkflow = _clampString(repo.workflowName, _maxWorkflowLen);
+      final safeWorkflow =
+          clampedWorkflow.isEmpty ? 'GitHub Repository' : clampedWorkflow;
+      final clampedDuration = _clampString(repo.buildDuration, _maxDurationLen);
+      final safeDuration = clampedDuration.isEmpty ? '—' : clampedDuration;
+
+      if (existing == null) {
+        await repoRef.set(<String, dynamic>{
+          'id': repo.docId,
+          'ownerId': user.uid,
+          'name': safeName,
+          'repoUrl': safeUrl,
+          'branch': safeBranch,
+          'stack': repo.stack.dbValue,
+          'workflowName': safeWorkflow,
+          'status': repo.status.dbValue,
+          'buildDuration': safeDuration,
+          'createdAt': FieldValue.serverTimestamp(),
+          'updatedAt': FieldValue.serverTimestamp(),
+        });
+      } else {
+        if (existing['name'] != safeName ||
+            existing['repoUrl'] != safeUrl ||
+            existing['branch'] != safeBranch ||
+            existing['workflowName'] != safeWorkflow) {
+          await repoRef.update(<String, dynamic>{
+            'name': safeName,
+            'repoUrl': safeUrl,
+            'branch': safeBranch,
+            'workflowName': safeWorkflow,
+            'updatedAt': FieldValue.serverTimestamp(),
+          });
+        }
+        if (existing['status'] != repo.status.dbValue ||
+            existing['buildDuration'] != safeDuration) {
+          await repoRef.update(<String, dynamic>{
+            'status': repo.status.dbValue,
+            'buildDuration': safeDuration,
+            'updatedAt': FieldValue.serverTimestamp(),
+          });
+        }
+      }
+    }
+
+    for (final run in bundle.buildLogs) {
+      if (existingLogIds.contains(run.docId)) continue;
+      if (!idPattern.hasMatch(run.docId) ||
+          run.docId.length > 128 ||
+          !idPattern.hasMatch(run.repositoryId) ||
+          run.repositoryId.length > 128) {
+        continue;
+      }
+
+      final boundedSteps = run.steps
+          .take(_maxSteps)
+          .map((s) => _clampString(s, _maxStepLen))
+          .where((s) => s.isNotEmpty)
+          .toList(growable: false);
+      if (boundedSteps.isEmpty) continue;
+
+      final safeDuration = _clampString(run.duration, _maxDurationLen);
+      final safeBranch = _clampString(run.branch, _maxBranchLen);
+      final safeRepoName = _clampString(run.repositoryName, _maxNameLen);
+      final safeBuildNumber = run.buildNumber >= 1 ? run.buildNumber : 1;
+      final logPayload = <String, dynamic>{
+        'id': run.docId,
         'ownerId': user.uid,
-        'name': _clampString(repo.name, _maxNameLen),
-        'repoUrl': _clampString(repo.repoUrl, _maxUrlLen),
-        'branch': _clampString(repo.branch, _maxBranchLen),
-        'stack': repo.stack.dbValue,
-        'workflowName': _clampString(repo.workflowName, _maxWorkflowLen),
-        'status': repo.status.dbValue,
-        'buildDuration': _clampString(repo.buildDuration, _maxDurationLen),
+        'buildNumber': safeBuildNumber,
+        'repositoryId': run.repositoryId,
+        'repositoryName': safeRepoName.isEmpty ? 'repository' : safeRepoName,
+        'branch': safeBranch.isEmpty ? 'main' : safeBranch,
+        'stack': run.stack.dbValue,
+        'status': run.status.dbValue,
+        'duration': safeDuration.isEmpty ? '—' : safeDuration,
+        'steps': boundedSteps,
         'createdAt': FieldValue.serverTimestamp(),
         'updatedAt': FieldValue.serverTimestamp(),
-      });
+      };
+      if (run.repoUrl != null &&
+          RepositoryItem.isValidGitHubRepoUrl(run.repoUrl!)) {
+        logPayload['repoUrl'] = run.repoUrl!.trim();
+      }
+      if (run.githubRunId != null && run.githubRunId! >= 1) {
+        logPayload['githubRunId'] = run.githubRunId;
+      }
+      if (GitHubApiService.isValidGitHubRunUrl(run.runUrl)) {
+        logPayload['runUrl'] = run.runUrl;
+      }
+      if (run.artifactId != null && run.artifactId! >= 1) {
+        logPayload['artifactId'] = run.artifactId;
+      }
+      if (run.artifactName != null && run.artifactName!.trim().isNotEmpty) {
+        logPayload['artifactName'] = _clampString(run.artifactName!, _maxNameLen);
+      }
+      if (run.artifactSizeBytes != null && run.artifactSizeBytes! >= 0) {
+        logPayload['artifactSizeBytes'] = run.artifactSizeBytes;
+      }
+
+      await userRef.collection('buildLogs').doc(run.docId).set(logPayload);
     }
-    await batch.commit();
+
+    return bundle.repositories.length;
   }
 
   static Future<UserProfile> fetchCurrentProfile() async {
     final user = currentUser;
-    if (user == null) return UserProfile.previewDefault;
+    if (user == null) return UserProfile.empty;
 
     final docSnap = await _firestore.collection('users').doc(user.uid).get();
     final data = docSnap.data();
@@ -186,7 +433,7 @@ class FirebaseWorkspaceService {
 
   static Future<List<RepositoryItem>> fetchRepositories() async {
     final user = currentUser;
-    if (user == null) return List<RepositoryItem>.of(initialMockRepositories);
+    if (user == null) return const <RepositoryItem>[];
 
     final snapshot = await _firestore
         .collection('users')
@@ -221,7 +468,7 @@ class FirebaseWorkspaceService {
 
   static Future<List<BuildLogEntry>> fetchBuildLogs() async {
     final user = currentUser;
-    if (user == null) return List<BuildLogEntry>.of(initialBuildHistory);
+    if (user == null) return const <BuildLogEntry>[];
 
     final snapshot = await _firestore
         .collection('users')
@@ -251,8 +498,14 @@ class FirebaseWorkspaceService {
           stack: TechStack.fromDb(data['stack'] as String?),
           status: BuildStatus.fromDb(data['status'] as String?),
           timestamp: RelativeTime.fromDateTime(updatedAt),
-          duration: (data['duration'] as String?) ?? '0m 01s',
+          duration: (data['duration'] as String?) ?? '—',
           steps: steps.isEmpty ? <String>['Pipeline queued'] : steps,
+          repoUrl: data['repoUrl'] as String?,
+          githubRunId: data['githubRunId'] as int?,
+          runUrl: data['runUrl'] as String?,
+          artifactId: data['artifactId'] as int?,
+          artifactName: data['artifactName'] as String?,
+          artifactSizeBytes: data['artifactSizeBytes'] as int?,
         ),
       );
     }
@@ -322,7 +575,7 @@ class FirebaseWorkspaceService {
         stack: stack,
         status: BuildStatus.succeeded,
         lastRunAgo: const RelativeTime.justNow(),
-        buildDuration: '0m 45s',
+        buildDuration: '—',
         workflowName: workflow,
         localIconBytes: iconBytes,
       );
@@ -347,7 +600,7 @@ class FirebaseWorkspaceService {
       'stack': stack.dbValue,
       'workflowName': workflow,
       'status': BuildStatus.succeeded.dbValue,
-      'buildDuration': '0m 45s',
+      'buildDuration': '—',
       'createdAt': FieldValue.serverTimestamp(),
       'updatedAt': FieldValue.serverTimestamp(),
     };
@@ -370,7 +623,7 @@ class FirebaseWorkspaceService {
       stack: stack,
       status: BuildStatus.succeeded,
       lastRunAgo: const RelativeTime.justNow(),
-      buildDuration: '0m 45s',
+      buildDuration: '—',
       workflowName: workflow,
       appIconUrl: iconUrl,
       localIconBytes: iconBytes,
@@ -410,22 +663,38 @@ class FirebaseWorkspaceService {
     );
   }
 
+  static Future<DispatchedApkBuildInfo> dispatchApkBuildWorkflow(
+    RepositoryItem repository, {
+    String? accessTokenOverride,
+  }) async {
+    return GitHubApiService.dispatchApkBuildWorkflow(
+      repoUrl: repository.repoUrl,
+      branch: repository.branch,
+      stack: repository.stack,
+      accessToken: accessTokenOverride ?? _inMemoryGithubAccessToken,
+    );
+  }
+
   static Future<String?> startBuildRun({
     required RepositoryItem repository,
     required int buildNumber,
+    List<String>? initialSteps,
   }) async {
     final user = currentUser;
     if (user == null) return null;
 
     final logId = 'log_${buildNumber}_${DateTime.now().millisecondsSinceEpoch}';
-    final steps = <String>[
-      _clampString('Checked out ${repository.branch}', _maxStepLen),
-      _clampString(
-        'Initialized ${repository.stack.label} toolchain',
-        _maxStepLen,
-      ),
-      _clampString('Running ${repository.workflowName}…', _maxStepLen),
-    ];
+    final rawSteps = initialSteps ??
+        <String>[
+          'Repository: ${repository.name}',
+          'Branch: ${repository.branch}',
+          'Running ${repository.workflowName}…',
+        ];
+    final steps = rawSteps
+        .take(_maxSteps)
+        .map((s) => _clampString(s, _maxStepLen))
+        .where((s) => s.isNotEmpty)
+        .toList(growable: false);
 
     final userRef = _firestore.collection('users').doc(user.uid);
     await userRef
@@ -433,11 +702,11 @@ class FirebaseWorkspaceService {
         .doc(repository.id)
         .update(<String, dynamic>{
       'status': BuildStatus.running.dbValue,
-      'buildDuration': '0m 01s',
+      'buildDuration': 'Running…',
       'updatedAt': FieldValue.serverTimestamp(),
     });
 
-    await userRef.collection('buildLogs').doc(logId).set(<String, dynamic>{
+    final payload = <String, dynamic>{
       'id': logId,
       'ownerId': user.uid,
       'buildNumber': buildNumber,
@@ -446,11 +715,16 @@ class FirebaseWorkspaceService {
       'branch': _clampString(repository.branch, _maxBranchLen),
       'stack': repository.stack.dbValue,
       'status': BuildStatus.running.dbValue,
-      'duration': '0m 01s',
-      'steps': steps,
+      'duration': 'Running…',
+      'steps': steps.isEmpty ? <String>['Pipeline queued'] : steps,
       'createdAt': FieldValue.serverTimestamp(),
       'updatedAt': FieldValue.serverTimestamp(),
-    });
+    };
+    if (RepositoryItem.isValidGitHubRepoUrl(repository.repoUrl)) {
+      payload['repoUrl'] = repository.repoUrl.trim();
+    }
+
+    await userRef.collection('buildLogs').doc(logId).set(payload);
 
     return logId;
   }
@@ -461,11 +735,17 @@ class FirebaseWorkspaceService {
     required BuildStatus finalStatus,
     required String duration,
     required List<String> steps,
+    int? githubRunId,
+    String? runUrl,
+    int? artifactId,
+    String? artifactName,
+    int? artifactSizeBytes,
   }) async {
     final user = currentUser;
     if (user == null) return;
 
     final safeDuration = _clampString(duration, _maxDurationLen);
+    final effectiveDuration = safeDuration.isEmpty ? '0m 02s' : safeDuration;
     final userRef = _firestore.collection('users').doc(user.uid);
 
     await userRef
@@ -473,7 +753,7 @@ class FirebaseWorkspaceService {
         .doc(repository.id)
         .update(<String, dynamic>{
       'status': finalStatus.dbValue,
-      'buildDuration': safeDuration.isEmpty ? '1m 42s' : safeDuration,
+      'buildDuration': effectiveDuration,
       'updatedAt': FieldValue.serverTimestamp(),
     });
 
@@ -484,13 +764,30 @@ class FirebaseWorkspaceService {
           .where((s) => s.isNotEmpty)
           .toList(growable: false);
 
-      await userRef.collection('buildLogs').doc(logId).update(<String, dynamic>{
+      final updates = <String, dynamic>{
         'status': finalStatus.dbValue,
-        'duration': safeDuration.isEmpty ? '1m 42s' : safeDuration,
+        'duration': effectiveDuration,
         'steps':
             boundedSteps.isEmpty ? <String>['Completed cleanly'] : boundedSteps,
         'updatedAt': FieldValue.serverTimestamp(),
-      });
+      };
+      if (githubRunId != null && githubRunId >= 1) {
+        updates['githubRunId'] = githubRunId;
+      }
+      if (GitHubApiService.isValidGitHubRunUrl(runUrl)) {
+        updates['runUrl'] = runUrl;
+      }
+      if (artifactId != null && artifactId >= 1) {
+        updates['artifactId'] = artifactId;
+      }
+      if (artifactName != null && artifactName.trim().isNotEmpty) {
+        updates['artifactName'] = _clampString(artifactName, _maxNameLen);
+      }
+      if (artifactSizeBytes != null && artifactSizeBytes >= 0) {
+        updates['artifactSizeBytes'] = artifactSizeBytes;
+      }
+
+      await userRef.collection('buildLogs').doc(logId).update(updates);
     }
   }
 
@@ -577,12 +874,14 @@ class FirebaseWorkspaceService {
 
     try {
       await user.delete();
+      _inMemoryGithubAccessToken = null;
     } on FirebaseAuthException catch (error) {
       if (error.code != 'requires-recent-login') {
         rethrow;
       }
       await _reauthenticate(user);
       await user.delete();
+      _inMemoryGithubAccessToken = null;
     }
   }
 }

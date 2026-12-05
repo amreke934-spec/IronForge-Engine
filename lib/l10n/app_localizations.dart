@@ -128,6 +128,26 @@ abstract class AppLocalizations {
   String get popupBlockedError;
   String get firebaseAccountConnected;
   String get firebaseSyncError;
+  String get syncGithubAction;
+  String get syncingGithubAction;
+  String githubSyncedMessage(int count);
+  String emptyReposTitle(String stack);
+  String get emptyReposSubtitle;
+  String get emptyHistoryTitle;
+  String get emptyHistorySubtitle;
+  String get workflowDispatchedMessage;
+  String get refreshPrivateReposAction;
+  String get buildApkAction;
+  String get startApkBuild;
+  String get workflowAutoConfiguredMessage;
+  String apkReadyToast(String artifactName);
+  String get viewOnGithubAction;
+  String get runUrlCopiedMessage;
+  String get githubTokenRequiredError;
+  String get githubWorkflowPermissionError;
+  String get githubWorkflowScopeError;
+  String get githubActionsDisabledError;
+  String buildFailedMessage(String repoName);
 }
 
 class _AppLocalizationsDelegate

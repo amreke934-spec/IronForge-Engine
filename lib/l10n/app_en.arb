@@ -35,7 +35,7 @@
   "buildAction": "Build",
   "buildingAction": "Building…",
   "triggerWorkflow": "Trigger Workflow",
-  "triggerWorkflowSubtitle": "Start a simulated {stack} build for this repository.",
+  "triggerWorkflowSubtitle": "Trigger the {stack} build pipeline for this repository.",
   "@triggerWorkflowSubtitle": {
     "placeholders": {
       "stack": {
@@ -121,7 +121,7 @@
   "linkRepositoryAction": "Link Repo",
   "linkRepositoryTitle": "Link GitHub Repository",
   "repositoryNameLabel": "Repository Name",
-  "repositoryNameHint": "forge-mobile-client",
+  "repositoryNameHint": "my-mobile-app",
   "repositoryUrlLabel": "GitHub Repository URL",
   "repositoryUrlHint": "https://github.com/owner/repository",
   "defaultBranchLabel": "Default Branch",
@@ -139,5 +139,53 @@
   "reauthCancelledError": "Please re-authenticate with GitHub to confirm account deletion.",
   "popupBlockedError": "Please allow popups in your browser and try again.",
   "firebaseAccountConnected": "Firebase Session Connected",
-  "firebaseSyncError": "Unable to sync with Firebase. Please try again."
+  "firebaseSyncError": "Unable to sync with Firebase. Please try again.",
+  "syncGithubAction": "Sync GitHub",
+  "syncingGithubAction": "Syncing…",
+  "githubSyncedMessage": "Synced {count} repositories from GitHub",
+  "@githubSyncedMessage": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "emptyReposTitle": "No {stack} repositories yet",
+  "@emptyReposTitle": {
+    "placeholders": {
+      "stack": {
+        "type": "String"
+      }
+    }
+  },
+  "emptyReposSubtitle": "Sync from your GitHub account or link a repository URL directly.",
+  "emptyHistoryTitle": "No build runs yet",
+  "emptyHistorySubtitle": "GitHub Actions runs and triggered builds will appear here.",
+  "workflowDispatchedMessage": "Workflow dispatched on GitHub Actions",
+  "refreshPrivateReposAction": "Include private repos",
+  "buildApkAction": "Build APK",
+  "startApkBuild": "Start APK Build",
+  "workflowAutoConfiguredMessage": "APK workflow configured & started on GitHub Actions",
+  "apkReadyToast": "APK ready: {artifactName}",
+  "@apkReadyToast": {
+    "placeholders": {
+      "artifactName": {
+        "type": "String"
+      }
+    }
+  },
+  "viewOnGithubAction": "Copy Run URL",
+  "runUrlCopiedMessage": "GitHub Actions run link copied",
+  "githubTokenRequiredError": "Authorize GitHub access to trigger builds and download APKs.",
+  "githubWorkflowPermissionError": "Missing GitHub write permission to configure workflow in this repository.",
+  "githubWorkflowScopeError": "Grant GitHub workflow permission when prompted (or sign out and sign in again) to set up APK builds.",
+  "githubActionsDisabledError": "GitHub Actions is disabled for this repository. Enable it in repository Settings → Actions.",
+  "buildFailedMessage": "APK build failed for {repoName}",
+  "@buildFailedMessage": {
+    "placeholders": {
+      "repoName": {
+        "type": "String"
+      }
+    }
+  }
 }

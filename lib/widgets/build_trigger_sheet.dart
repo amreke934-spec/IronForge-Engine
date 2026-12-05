@@ -96,7 +96,7 @@ class _BuildTriggerSheetContent extends StatelessWidget {
                   ),
                 ),
                 child: Text(
-                  l10n.startBuild,
+                  l10n.startApkBuild,
                   style: const TextStyle(
                     fontSize: 15,
                     fontWeight: FontWeight.w600,

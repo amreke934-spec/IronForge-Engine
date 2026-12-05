@@ -22,8 +22,14 @@ service cloud.firestore {
 
     function isVerifiedUser() {
       return isSignedIn() && (
-        request.auth.token.email_verified == true ||
-        request.auth.token.firebase.sign_in_provider == 'github.com'
+        ('email_verified' in request.auth.token &&
+          request.auth.token.email_verified == true) ||
+        ('firebase' in request.auth.token && (
+          ('sign_in_provider' in request.auth.token.firebase &&
+            request.auth.token.firebase.sign_in_provider == 'github.com') ||
+          ('identities' in request.auth.token.firebase &&
+            'github.com' in request.auth.token.firebase.identities)
+        ))
       );
     }
 
@@ -50,6 +56,13 @@ service cloud.firestore {
         url.size() >= 19 &&
         url.size() <= 256 &&
         url.matches('^https://github\\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/?$');
+    }
+
+    function isValidGithubRunUrl(url) {
+      return url is string &&
+        url.size() >= 34 &&
+        url.size() <= 512 &&
+        url.matches('^https://github\\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/actions/runs/[0-9]+/?$');
     }
 
     function isValidStack(stack) {
@@ -175,6 +188,12 @@ service cloud.firestore {
           'status',
           'duration',
           'steps',
+          'repoUrl',
+          'githubRunId',
+          'runUrl',
+          'artifactId',
+          'artifactName',
+          'artifactSizeBytes',
           'createdAt',
           'updatedAt'
         ]) &&
@@ -202,6 +221,12 @@ service cloud.firestore {
         data.steps.size() <= 20 &&
         data.steps[0] is string &&
         data.steps[0].size() <= 200 &&
+        (!('repoUrl' in data) || isValidGithubRepoUrl(data.repoUrl)) &&
+        (!('githubRunId' in data) || (data.githubRunId is int && data.githubRunId >= 1)) &&
+        (!('runUrl' in data) || isValidGithubRunUrl(data.runUrl)) &&
+        (!('artifactId' in data) || (data.artifactId is int && data.artifactId >= 1)) &&
+        (!('artifactName' in data) || (data.artifactName is string && data.artifactName.size() >= 1 && data.artifactName.size() <= 120)) &&
+        (!('artifactSizeBytes' in data) || (data.artifactSizeBytes is int && data.artifactSizeBytes >= 0)) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
     }
@@ -311,7 +336,18 @@ service cloud.firestore {
           incoming().repositoryId == existing().repositoryId &&
           incoming().createdAt == existing().createdAt &&
           incoming().updatedAt == request.time &&
-          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'duration', 'steps', 'updatedAt']);
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'status',
+            'duration',
+            'steps',
+            'repoUrl',
+            'githubRunId',
+            'runUrl',
+            'artifactId',
+            'artifactName',
+            'artifactSizeBytes',
+            'updatedAt'
+          ]);
 
         allow delete: if isValidId(userId) &&
           isValidId(logId) &&

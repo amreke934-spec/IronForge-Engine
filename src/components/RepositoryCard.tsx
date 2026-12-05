@@ -1,12 +1,14 @@
-import { memo, useRef, useState } from 'react';
+import { memo, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   CheckCircle2,
+  Download,
   GitBranch,
   ImagePlus,
   Loader2,
   RefreshCw,
 } from 'lucide-react';
+import type { BuildLogEntry } from '../data/mockBuildHistory';
 import {
   formatRepoDisplaySlug,
   type BuildStatus,
@@ -16,43 +18,54 @@ import { useLocale } from '../i18n/LocaleContext';
 
 interface RepositoryCardProps {
   repository: RepositoryItem;
+  latestApkEntry?: BuildLogEntry;
   onTriggerBuild: (repository: RepositoryItem) => void;
   onUploadIcon: (repository: RepositoryItem, file: File) => void;
+  onDownloadApk?: (entry: BuildLogEntry) => void;
   isUploadingIcon?: boolean;
+  isDownloadingApk?: boolean;
 }
 
 export const RepositoryCard = memo(function RepositoryCard({
   repository,
+  latestApkEntry,
   onTriggerBuild,
   onUploadIcon,
+  onDownloadApk,
   isUploadingIcon = false,
+  isDownloadingApk = false,
 }: RepositoryCardProps) {
   const { t } = useLocale();
   const isRunning = repository.status === 'running';
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [imgFailed, setImgFailed] = useState(false);
 
-  const statusMeta: Record<
-    BuildStatus,
-    { label: string; colorClass: string; Icon: typeof CheckCircle2; spin?: boolean }
-  > = {
-    succeeded: {
-      label: t.statusSucceeded,
-      colorClass: 'text-[#4ADE80]',
-      Icon: CheckCircle2,
-    },
-    running: {
-      label: t.statusRunning,
-      colorClass: 'text-[#E88642]',
-      Icon: RefreshCw,
-      spin: true,
-    },
-    failed: {
-      label: t.statusFailed,
-      colorClass: 'text-[#F87171]',
-      Icon: AlertCircle,
-    },
-  };
+  const statusMeta = useMemo<
+    Record<
+      BuildStatus,
+      { label: string; colorClass: string; Icon: typeof CheckCircle2; spin?: boolean }
+    >
+  >(
+    () => ({
+      succeeded: {
+        label: t.statusSucceeded,
+        colorClass: 'text-[#4ADE80]',
+        Icon: CheckCircle2,
+      },
+      running: {
+        label: t.statusRunning,
+        colorClass: 'text-[#E88642]',
+        Icon: RefreshCw,
+        spin: true,
+      },
+      failed: {
+        label: t.statusFailed,
+        colorClass: 'text-[#F87171]',
+        Icon: AlertCircle,
+      },
+    }),
+    [t.statusFailed, t.statusRunning, t.statusSucceeded]
+  );
 
   const meta = statusMeta[repository.status];
   const StatusIcon = meta.Icon;
@@ -60,6 +73,9 @@ export const RepositoryCard = memo(function RepositoryCard({
   const accentText =
     repository.stack === 'flutter' ? 'text-[#38BDF8]' : 'text-[#3DDC84]';
   const showIconImage = Boolean(repository.appIconUrl) && !imgFailed;
+  const canDownloadApk = Boolean(
+    latestApkEntry?.artifactId && latestApkEntry?.repoUrl && onDownloadApk
+  );
 
   const handleOpenFilePicker = () => {
     if (isUploadingIcon) return;
@@ -149,10 +165,27 @@ export const RepositoryCard = memo(function RepositoryCard({
         </span>
       </div>
 
-      <div className="mt-3.5 flex items-center justify-between gap-2.5">
+      <div className="mt-3.5 flex items-center justify-between gap-2">
         <span dir="ltr" className="min-w-0 flex-1 truncate text-[12.5px] text-[#94A0B2]">
           {repository.workflowName}
         </span>
+
+        {canDownloadApk && latestApkEntry && (
+          <button
+            type="button"
+            onClick={() => onDownloadApk?.(latestApkEntry)}
+            disabled={isDownloadingApk}
+            title={t.downloadApkAction}
+            aria-label={t.downloadApkAction}
+            className="flex h-[40px] w-[40px] shrink-0 cursor-pointer items-center justify-center rounded-[10px] border border-[#4ADE80]/30 bg-[#4ADE80]/10 text-[#4ADE80] transition-colors duration-150 hover:border-[#4ADE80]/55 hover:bg-[#4ADE80]/18 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#4ADE80] disabled:cursor-default disabled:opacity-60"
+          >
+            {isDownloadingApk ? (
+              <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+            ) : (
+              <Download className="h-4 w-4" aria-hidden="true" />
+            )}
+          </button>
+        )}
 
         <button
           type="button"
@@ -180,7 +213,7 @@ export const RepositoryCard = memo(function RepositoryCard({
           className="flex h-[40px] shrink-0 cursor-pointer items-center justify-center rounded-[10px] border border-white/14 bg-[#181D28] px-4 font-['Plus_Jakarta_Sans','IBM_Plex_Sans_Arabic',sans-serif] text-[13px] font-semibold text-[#F4F6F9] transition-all duration-150 hover:border-white/24 hover:bg-[#1F2634] active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E88642] disabled:cursor-default disabled:border-white/8 disabled:text-[#7D899C] disabled:opacity-75"
         >
           <span className="whitespace-nowrap">
-            {isRunning ? t.buildingAction : t.buildAction}
+            {isRunning ? t.buildingAction : t.buildApkAction}
           </span>
         </button>
       </div>

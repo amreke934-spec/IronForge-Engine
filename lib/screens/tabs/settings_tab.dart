@@ -15,8 +15,8 @@ class SettingsTab extends StatefulWidget {
     required this.localeController,
     required this.onAccountAction,
     required this.onAccountDeleted,
-    this.profile = UserProfile.previewDefault,
-    this.canPreviewSubscriptionTier = true,
+    this.profile = UserProfile.empty,
+    this.canPreviewSubscriptionTier = false,
     this.onPreviewTierChanged,
   });
 

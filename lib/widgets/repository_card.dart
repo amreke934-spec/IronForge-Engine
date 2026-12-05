@@ -181,7 +181,7 @@ class RepositoryCard extends StatelessWidget {
                     elevation: 0,
                   ),
                   child: Text(
-                    isRunning ? l10n.buildingAction : l10n.buildAction,
+                    isRunning ? l10n.buildingAction : l10n.buildApkAction,
                     style: const TextStyle(
                       fontSize: 13,
                       fontWeight: FontWeight.w600,

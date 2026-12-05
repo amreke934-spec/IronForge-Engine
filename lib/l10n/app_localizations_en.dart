@@ -92,7 +92,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String triggerWorkflowSubtitle(String stack) =>
-      'Start a simulated $stack build for this repository.';
+      'Trigger the $stack build pipeline for this repository.';
 
   @override
   String get repositoryLabel => 'Repository';
@@ -253,7 +253,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get repositoryNameLabel => 'Repository Name';
 
   @override
-  String get repositoryNameHint => 'forge-mobile-client';
+  String get repositoryNameHint => 'my-mobile-app';
 
   @override
   String get repositoryUrlLabel => 'GitHub Repository URL';
@@ -313,4 +313,75 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get firebaseSyncError =>
       'Unable to sync with Firebase. Please try again.';
+
+  @override
+  String get syncGithubAction => 'Sync GitHub';
+
+  @override
+  String get syncingGithubAction => 'Syncing…';
+
+  @override
+  String githubSyncedMessage(int count) => count > 0
+      ? 'Synced $count repositories from GitHub'
+      : 'GitHub account synced';
+
+  @override
+  String emptyReposTitle(String stack) => 'No $stack repositories yet';
+
+  @override
+  String get emptyReposSubtitle =>
+      'Sync from your GitHub account or link a repository URL directly.';
+
+  @override
+  String get emptyHistoryTitle => 'No build runs yet';
+
+  @override
+  String get emptyHistorySubtitle =>
+      'GitHub Actions runs and triggered builds will appear here.';
+
+  @override
+  String get workflowDispatchedMessage =>
+      'Workflow dispatched on GitHub Actions';
+
+  @override
+  String get refreshPrivateReposAction => 'Include private repos';
+
+  @override
+  String get buildApkAction => 'Build APK';
+
+  @override
+  String get startApkBuild => 'Start APK Build';
+
+  @override
+  String get workflowAutoConfiguredMessage =>
+      'APK workflow configured & started on GitHub Actions';
+
+  @override
+  String apkReadyToast(String artifactName) => 'APK ready: $artifactName';
+
+  @override
+  String get viewOnGithubAction => 'Copy Run URL';
+
+  @override
+  String get runUrlCopiedMessage => 'GitHub Actions run link copied';
+
+  @override
+  String get githubTokenRequiredError =>
+      'Authorize GitHub access to trigger builds and download APKs.';
+
+  @override
+  String get githubWorkflowPermissionError =>
+      'Missing GitHub write permission to configure workflow in this repository.';
+
+  @override
+  String get githubWorkflowScopeError =>
+      'Grant GitHub workflow permission when prompted (or sign out and sign in again) to set up APK builds.';
+
+  @override
+  String get githubActionsDisabledError =>
+      'GitHub Actions is disabled for this repository. Enable it in repository Settings → Actions.';
+
+  @override
+  String buildFailedMessage(String repoName) =>
+      'APK build failed for $repoName';
 }

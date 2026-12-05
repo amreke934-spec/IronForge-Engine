@@ -59,7 +59,7 @@ class UserProfile {
   factory UserProfile.fromFirestore(Map<String, dynamic> data, String uid) {
     return UserProfile(
       id: (data['uid'] as String?) ?? uid,
-      githubUsername: (data['displayHandle'] as String?) ?? '@developer',
+      githubUsername: (data['displayHandle'] as String?) ?? '@github-user',
       subscriptionTier:
           SubscriptionTier.fromDb(data['subscriptionTier'] as String?),
       avatarUrl: data['avatarUrl'] as String?,
@@ -67,9 +67,9 @@ class UserProfile {
     );
   }
 
-  static const UserProfile previewDefault = UserProfile(
-    id: 'preview-user',
-    githubUsername: 'alex-chen',
+  static const UserProfile empty = UserProfile(
+    id: '',
+    githubUsername: '@github-user',
     subscriptionTier: SubscriptionTier.free,
   );
 }

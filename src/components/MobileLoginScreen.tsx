@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
-import { signInWithPopup } from 'firebase/auth';
+import { GithubAuthProvider, signInWithPopup } from 'firebase/auth';
 import { Loader2 } from 'lucide-react';
 import { motion } from 'motion/react';
+import { useFirebaseAuth } from '../contexts/FirebaseContext';
 import { auth, githubProvider } from '../firebase';
 import { useLocale } from '../i18n/LocaleContext';
 import { BottomSheet } from './BottomSheet';
@@ -22,6 +23,7 @@ export function MobileLoginScreen({
   accountDeleted = false,
   onDismissDeletedBanner,
 }: MobileLoginScreenProps) {
+  const { setGithubAccessToken } = useFirebaseAuth();
   const { t, isRtl } = useLocale();
   const [isAuthorizingGithub, setIsAuthorizingGithub] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
@@ -41,7 +43,9 @@ export function MobileLoginScreen({
     setAuthError(null);
     prefetchDashboard();
     try {
-      await signInWithPopup(auth, githubProvider);
+      const result = await signInWithPopup(auth, githubProvider);
+      const credential = GithubAuthProvider.credentialFromResult(result);
+      setGithubAccessToken(credential?.accessToken ?? null);
     } catch (error) {
       const code =
         typeof error === 'object' && error !== null && 'code' in error

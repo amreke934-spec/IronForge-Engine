@@ -213,6 +213,37 @@
           "type": "array",
           "description": "Bounded log lines (1 to 20 entries)."
         },
+        "repoUrl": {
+          "type": "string",
+          "description": "Optional strict HTTPS GitHub repository URL.",
+          "minLength": 19,
+          "maxLength": 256,
+          "pattern": "^https://github\\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/?$"
+        },
+        "githubRunId": {
+          "type": "integer",
+          "description": "Optional GitHub Actions workflow run ID."
+        },
+        "runUrl": {
+          "type": "string",
+          "description": "Optional HTTPS GitHub Actions run URL.",
+          "maxLength": 512,
+          "pattern": "^https://github\\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/actions/runs/[0-9]+/?$"
+        },
+        "artifactId": {
+          "type": "integer",
+          "description": "Optional GitHub Actions APK artifact ID."
+        },
+        "artifactName": {
+          "type": "string",
+          "description": "Optional APK artifact filename.",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "artifactSizeBytes": {
+          "type": "integer",
+          "description": "Optional APK artifact archive size in bytes."
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time",

@@ -21,7 +21,7 @@ void main() {
   test('GitHub repository URL validator enforces strict https://github.com format', () {
     expect(
       RepositoryItem.isValidGitHubRepoUrl(
-        'https://github.com/alex-chen/forge-mobile-client',
+        'https://github.com/octocat/Hello-World',
       ),
       isTrue,
     );
@@ -30,13 +30,13 @@ void main() {
       isFalse,
     );
     expect(
-      RepositoryItem.isValidGitHubRepoUrl('http://github.com/alex/repo'),
+      RepositoryItem.isValidGitHubRepoUrl('http://github.com/octocat/repo'),
       isFalse,
     );
   });
 
   testWidgets(
-      'DashboardScreen filters repositories, opens Link Repo sheet, switches subscription preview & locale',
+      'DashboardScreen renders clean empty state without mock data and switches stacks & locale',
       (tester) async {
     final localeController = LocaleController.initial();
 
@@ -53,15 +53,14 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    expect(find.text('forge-mobile-client'), findsOneWidget);
-    expect(find.text('sentinel-android-core'), findsNothing);
+    expect(find.text('No Flutter repositories yet'), findsOneWidget);
+    expect(find.text('0 repositories'), findsOneWidget);
     expect(find.text('Link Repo'), findsOneWidget);
 
     await tester.tap(find.text('Kotlin'));
     await tester.pumpAndSettle();
 
-    expect(find.text('sentinel-android-core'), findsOneWidget);
-    expect(find.text('forge-mobile-client'), findsNothing);
+    expect(find.text('No Kotlin repositories yet'), findsOneWidget);
 
     await tester.tap(find.text('Settings'));
     await tester.pumpAndSettle();

@@ -11,7 +11,7 @@ import { ErrorBoundary } from './components/ErrorBoundary';
 import { MobileLoginScreen } from './components/MobileLoginScreen';
 import { FirebaseProvider, useFirebaseAuth } from './contexts/FirebaseContext';
 import { LocaleProvider, useLocale } from './i18n/LocaleContext';
-import { ensureFirebaseUserWorkspace } from './services/firebaseWorkspace';
+import { syncGitHubWorkspace } from './services/firebaseWorkspace';
 
 const LazyDashboardScreen = lazy(() =>
   import('./components/DashboardScreen').then((module) => ({
@@ -36,10 +36,15 @@ function DashboardLoadingFrame() {
 }
 
 function ForgeCommandShell() {
-  const { user: firebaseUser, isAuthReady, signOutFirebase } = useFirebaseAuth();
+  const {
+    user: firebaseUser,
+    isAuthReady,
+    githubAccessToken,
+    signOutFirebase,
+  } = useFirebaseAuth();
   const { locale } = useLocale();
   const [accountDeleted, setAccountDeleted] = useState(false);
-  const bootstrappedUidRef = useRef<string | null>(null);
+  const lastSyncKeyRef = useRef<string | null>(null);
   const localeRef = useRef(locale);
   localeRef.current = locale;
 
@@ -48,18 +53,70 @@ function ForgeCommandShell() {
   useEffect(() => {
     if (!isAuthReady) return;
     if (!firebaseUser) {
-      bootstrappedUidRef.current = null;
+      lastSyncKeyRef.current = null;
       return;
     }
-    if (bootstrappedUidRef.current === firebaseUser.uid) return;
-    bootstrappedUidRef.current = firebaseUser.uid;
+    const syncKey = `${firebaseUser.uid}:${githubAccessToken ? 'auth' : 'public'}`;
+    if (lastSyncKeyRef.current === syncKey) return;
+    lastSyncKeyRef.current = syncKey;
     setAccountDeleted(false);
-    void ensureFirebaseUserWorkspace(firebaseUser, localeRef.current).catch(
-      (error) => {
-        console.error('Failed to bootstrap Firebase workspace:', error);
+
+    let cancelled = false;
+    let retryTimer: number | undefined;
+    let retryCount = 0;
+
+    const runSync = () => {
+      void syncGitHubWorkspace(
+        firebaseUser,
+        localeRef.current,
+        githubAccessToken
+      ).catch((error) => {
+        if (cancelled) return;
+        const msg = error instanceof Error ? error.message : String(error);
+        const isTransientOffline =
+          msg.includes('the client is offline') ||
+          msg.includes('unavailable') ||
+          msg.includes('deadline-exceeded') ||
+          msg.includes('Failed to fetch') ||
+          msg.includes('is not valid JSON') ||
+          msg.includes('Unexpected token') ||
+          msg.includes('network-request-failed');
+        if (isTransientOffline) {
+          lastSyncKeyRef.current = null;
+          if (retryCount < 2) {
+            retryCount += 1;
+            retryTimer = window.setTimeout(() => {
+              if (!cancelled && navigator.onLine) {
+                lastSyncKeyRef.current = syncKey;
+                runSync();
+              }
+            }, 3000 * retryCount);
+            return;
+          }
+        }
+        console.error('Failed to sync GitHub workspace:', error);
+      });
+    };
+
+    runSync();
+
+    const handleOnline = () => {
+      if (lastSyncKeyRef.current === null && !cancelled) {
+        retryCount = 0;
+        lastSyncKeyRef.current = syncKey;
+        runSync();
       }
-    );
-  }, [isAuthReady, firebaseUser]);
+    };
+    window.addEventListener('online', handleOnline);
+
+    return () => {
+      cancelled = true;
+      if (retryTimer !== undefined) {
+        window.clearTimeout(retryTimer);
+      }
+      window.removeEventListener('online', handleOnline);
+    };
+  }, [isAuthReady, firebaseUser, githubAccessToken]);
 
   const handleSignOut = useCallback(() => {
     if (firebaseUser) {
@@ -68,7 +125,7 @@ function ForgeCommandShell() {
   }, [firebaseUser, signOutFirebase]);
 
   const handleAccountDeleted = useCallback(() => {
-    bootstrappedUidRef.current = null;
+    lastSyncKeyRef.current = null;
     setAccountDeleted(true);
   }, []);
 

@@ -35,16 +35,29 @@ jobs:
           java-version: '17'
           cache: gradle
 
+      - name: Detect project stack
+        id: stack
+        shell: bash
+        run: |
+          if [ -f "pubspec.yaml" ]; then
+            echo "kind=flutter" >> "$GITHUB_OUTPUT"
+          else
+            echo "kind=gradle" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Set up Flutter SDK (cached)
+        if: steps.stack.outputs.kind == 'flutter'
         uses: subosito/flutter-action@v2
         with:
           channel: stable
           cache: true
 
       - name: Resolve Flutter packages
+        if: steps.stack.outputs.kind == 'flutter'
         run: flutter pub get
 
-      - name: Build Android APK
+      - name: Build Flutter APK
+        if: steps.stack.outputs.kind == 'flutter'
         run: |
           if [ "${{ inputs.build_mode }}" = "debug" ]; then
             flutter build apk --debug
@@ -52,11 +65,26 @@ jobs:
             flutter build apk --release
           fi
 
+      - name: Build Android Gradle APK
+        if: steps.stack.outputs.kind == 'gradle'
+        run: |
+          if [ -f "./gradlew" ]; then
+            chmod +x ./gradlew
+            GRADLE_CMD="./gradlew"
+          else
+            GRADLE_CMD="gradle"
+          fi
+          if [ "${{ inputs.build_mode }}" = "debug" ]; then
+            $GRADLE_CMD assembleDebug --no-daemon --parallel --build-cache
+          else
+            $GRADLE_CMD assembleRelease --no-daemon --parallel --build-cache || $GRADLE_CMD assembleDebug --no-daemon --parallel --build-cache
+          fi
+
       - name: Collect APK artifact
         shell: bash
         run: |
           mkdir -p apk-output
-          find build/app/outputs -type f -name "*.apk" -exec cp {} apk-output/ \;
+          find . -path "./apk-output" -prune -o -type f -name "*.apk" -print -exec cp {} apk-output/ \;
           ls -lh apk-output
 
       - name: Upload APK artifact

@@ -92,7 +92,7 @@ class AppLocalizationsAr extends AppLocalizations {
 
   @override
   String triggerWorkflowSubtitle(String stack) =>
-      'بدء محاكاة بناء $stack لهذا المستودع.';
+      'تشغيل مسار بناء $stack لهذا المستودع.';
 
   @override
   String get repositoryLabel => 'المستودع';
@@ -252,7 +252,7 @@ class AppLocalizationsAr extends AppLocalizations {
   String get repositoryNameLabel => 'اسم المستودع';
 
   @override
-  String get repositoryNameHint => 'forge-mobile-client';
+  String get repositoryNameHint => 'my-mobile-app';
 
   @override
   String get repositoryUrlLabel => 'رابط مستودع GitHub';
@@ -312,4 +312,74 @@ class AppLocalizationsAr extends AppLocalizations {
   @override
   String get firebaseSyncError =>
       'تعذر المزامنة مع Firebase. يرجى المحاولة مجدداً.';
+
+  @override
+  String get syncGithubAction => 'مزامنة GitHub';
+
+  @override
+  String get syncingGithubAction => 'جارٍ المزامنة…';
+
+  @override
+  String githubSyncedMessage(int count) => count > 0
+      ? 'تمت مزامنة $count مستودعات من GitHub'
+      : 'تمت مزامنة حساب GitHub';
+
+  @override
+  String emptyReposTitle(String stack) => 'لا توجد مستودعات $stack بعد';
+
+  @override
+  String get emptyReposSubtitle =>
+      'قم بالمزامنة مع حسابك على GitHub أو اربط رابط مستودع مباشرة.';
+
+  @override
+  String get emptyHistoryTitle => 'لا توجد عمليات بناء بعد';
+
+  @override
+  String get emptyHistorySubtitle =>
+      'ستظهر هنا تشغيلات GitHub Actions وعمليات البناء الخاصة بك.';
+
+  @override
+  String get workflowDispatchedMessage =>
+      'تم تشغيل مسار العمل على GitHub Actions';
+
+  @override
+  String get refreshPrivateReposAction => 'جلب المستودعات الخاصة';
+
+  @override
+  String get buildApkAction => 'بناء APK';
+
+  @override
+  String get startApkBuild => 'بدء بناء APK';
+
+  @override
+  String get workflowAutoConfiguredMessage =>
+      'تم إعداد مسار بناء APK وتشغيله على GitHub Actions';
+
+  @override
+  String apkReadyToast(String artifactName) => 'ملف APK جاهز: $artifactName';
+
+  @override
+  String get viewOnGithubAction => 'نسخ رابط التشغيل';
+
+  @override
+  String get runUrlCopiedMessage => 'تم نسخ رابط تشغيل GitHub Actions';
+
+  @override
+  String get githubTokenRequiredError =>
+      'يرجى تفويض صلاحيات GitHub لتشغيل البناء وتنزيل ملف APK.';
+
+  @override
+  String get githubWorkflowPermissionError =>
+      'لا تتوفر صلاحية الكتابة لإعداد مسار البناء في هذا المستودع.';
+
+  @override
+  String get githubWorkflowScopeError =>
+      'يرجى الموافقة على صلاحية سير العمل (workflow) في نافذة GitHub أو تسجيل الخروج وإعادة الدخول لإعداد مسار البناء.';
+
+  @override
+  String get githubActionsDisabledError =>
+      'تم تعطيل GitHub Actions في هذا المستودع. يرجى تفعيله من إعدادات المستودع (Settings → Actions).';
+
+  @override
+  String buildFailedMessage(String repoName) => 'فشل بناء APK لمستودع $repoName';
 }
