@@ -342,7 +342,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
       return;
     }
 
-    var activeToken = resolvedToken;
+    var activeToken = token;
 
     Future<DispatchedApkBuildInfo> runDispatch(String dispatchToken) {
       return FirebaseWorkspaceService.dispatchApkBuildWorkflow(
