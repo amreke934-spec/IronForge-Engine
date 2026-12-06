@@ -1,4 +1,4 @@
-# forge-command-workflow: v3
+# forge-command-workflow: v4
 name: Build Android APK
 
 on:
@@ -161,22 +161,40 @@ jobs:
           channel: stable
           cache: true
 
-      - name: Resolve Flutter packages with auto-retry & cache recovery
+      - name: Resolve Flutter packages with auto-retry & conflict solver
         shell: bash
         run: |
           set -o pipefail
           cd "$PROJECT_DIR"
+          PUB_TMP="$RUNNER_TEMP/pub-get.log"
           for attempt in 1 2 3; do
             echo "flutter pub get attempt $attempt/3..." | tee -a "$BUILD_LOG"
-            if flutter pub get 2>&1 | tee -a "$BUILD_LOG"; then
+            if flutter pub get 2>&1 | tee "$PUB_TMP" | tee -a "$BUILD_LOG"; then
               if [ -f "l10n.yaml" ]; then
                 flutter gen-l10n 2>&1 | tee -a "$BUILD_LOG" || true
               fi
               exit 0
             fi
-            echo "::warning::flutter pub get attempt $attempt failed; cleaning workspace & repairing pub cache..." | tee -a "$BUILD_LOG"
-            flutter clean 2>&1 | tee -a "$BUILD_LOG" || true
-            flutter pub cache repair 2>&1 | tee -a "$BUILD_LOG" || true
+            if grep -qiE "flutter_localizations.*intl|intl.*flutter_localizations|version solving failed" "$PUB_TMP"; then
+              PINNED_INTL="$(grep -oE "depends on intl [0-9]+\.[0-9]+\.[0-9]+" "$PUB_TMP" | head -n 1 | awk '{print $4}')"
+              if [ -n "$PINNED_INTL" ] && [ -f "pubspec.yaml" ]; then
+                echo "::warning::Detected intl/flutter_localizations conflict — updating pubspec.yaml intl -> ^${PINNED_INTL}." | tee -a "$BUILD_LOG"
+                sed -i -E "s/^([[:space:]]*intl:[[:space:]]*).*/\1^${PINNED_INTL}/" pubspec.yaml || true
+              elif [ -f "pubspec.yaml" ] && grep -qE "^[[:space:]]*intl:" pubspec.yaml; then
+                echo "::warning::Detected intl version conflict — updating pubspec.yaml intl -> any." | tee -a "$BUILD_LOG"
+                sed -i -E "s/^([[:space:]]*intl:[[:space:]]*).*/\1any/" pubspec.yaml || true
+              fi
+              rm -f pubspec.lock
+              if [ "$attempt" -ge 2 ]; then
+                flutter pub upgrade --major-versions 2>&1 | tee -a "$BUILD_LOG" || true
+              else
+                flutter pub upgrade 2>&1 | tee -a "$BUILD_LOG" || true
+              fi
+            else
+              echo "::warning::flutter pub get attempt $attempt failed; cleaning workspace & repairing pub cache..." | tee -a "$BUILD_LOG"
+              flutter clean 2>&1 | tee -a "$BUILD_LOG" || true
+              flutter pub cache repair 2>&1 | tee -a "$BUILD_LOG" || true
+            fi
             sleep $((attempt * 5))
           done
           echo "::error::Failed to resolve Flutter packages after 3 attempts." | tee -a "$BUILD_LOG"
