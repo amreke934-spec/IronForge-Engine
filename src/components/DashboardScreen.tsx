@@ -454,7 +454,11 @@ export function DashboardScreen({
           if (snapshot.status === 'succeeded' && snapshot.artifact) {
             showToast(t.apkReadyToast(snapshot.artifact.name));
           } else if (snapshot.status === 'failed') {
-            showToast(t.buildFailedMessage(targetRepo.name));
+            showToast(
+              snapshot.failedStep
+                ? `${t.buildFailedMessage(targetRepo.name)}: ${snapshot.failedStep}`
+                : t.buildFailedMessage(targetRepo.name)
+            );
           }
         }
       } catch {

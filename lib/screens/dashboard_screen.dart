@@ -610,9 +610,12 @@ class _DashboardScreenState extends State<DashboardScreen> {
               ),
             );
           } else if (snapshot.status == BuildStatus.failed) {
+            final failText = snapshot.failedStep != null
+                ? '${l10n.buildFailedMessage(repository.name)}: ${snapshot.failedStep}'
+                : l10n.buildFailedMessage(repository.name);
             messenger.showSnackBar(
               SnackBar(
-                content: Text(l10n.buildFailedMessage(repository.name)),
+                content: Text(failText),
                 backgroundColor: ForgeColors.surfaceElevated,
                 behavior: SnackBarBehavior.floating,
               ),

@@ -65,6 +65,7 @@ export interface PolledRunSnapshot {
   status: BuildStatus;
   duration: string;
   steps: string[];
+  failedStep?: string;
   githubRunId?: number;
   runUrl?: string;
   artifact?: GitHubArtifactInfo;
@@ -142,6 +143,7 @@ const STRICT_HTTPS_REPO_REGEX =
 const STRICT_GITHUB_RUN_URL_REGEX =
   /^https:\/\/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\/actions\/runs\/[0-9]+\/?$/;
 const FORGE_WORKFLOW_PATH = '.github/workflows/forge-apk-build.yml';
+const FORGE_WORKFLOW_MARKER = '# forge-command-workflow: v6';
 
 function buildHeaders(accessToken?: string | null): HeadersInit {
   const headers: Record<string, string> = {
@@ -490,135 +492,314 @@ export async function fetchGitHubSyncBundle(
 }
 
 function buildOptimizedApkWorkflowYaml(stack: TechStack): string {
-  if (stack === 'flutter') {
-    return `name: Build Android APK
-
-on:
-  workflow_dispatch:
-    inputs:
-      build_mode:
-        description: Android APK build mode
-        required: false
-        default: release
-        type: choice
-        options:
-          - release
-          - debug
-
-concurrency:
-  group: \${{ github.workflow }}-\${{ github.ref }}
-  cancel-in-progress: true
-
-jobs:
-  build_apk:
-    name: Assemble Android APK
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-        with:
-          fetch-depth: 1
-
-      - name: Set up JDK 17 with Gradle cache
-        uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '17'
-          cache: gradle
-
-      - name: Set up Flutter SDK (cached)
+  const isFlutter = stack === 'flutter';
+  const stackBuildSection = isFlutter
+    ? `      - name: Set up Flutter SDK (cached)
         uses: subosito/flutter-action@v2
         with:
           channel: stable
           cache: true
 
-      - name: Resolve Flutter packages
-        run: flutter pub get
-
-      - name: Build Android APK
-        run: |
-          if [ "\${{ inputs.build_mode }}" = "debug" ]; then
-            flutter build apk --debug
-          else
-            flutter build apk --release
-          fi
-
-      - name: Collect APK artifact
+      - name: Resolve Flutter packages with auto-retry & conflict solver
         shell: bash
         run: |
-          mkdir -p apk-output
-          find build/app/outputs -type f -name "*.apk" -exec cp {} apk-output/ \\;
-          ls -lh apk-output
+          set -o pipefail
+          cd "\$PROJECT_DIR"
+          PUB_TMP="\$RUNNER_TEMP/pub-get.log"
+          for attempt in 1 2 3; do
+            echo "flutter pub get attempt \$attempt/3..." | tee -a "\$BUILD_LOG"
+            if flutter pub get 2>&1 | tee "\$PUB_TMP" | tee -a "\$BUILD_LOG"; then
+              if [ -f "l10n.yaml" ]; then
+                flutter gen-l10n 2>&1 | tee -a "\$BUILD_LOG" || true
+              fi
+              exit 0
+            fi
+            if grep -qiE "flutter_localizations.*intl|intl.*flutter_localizations|version solving failed" "\$PUB_TMP"; then
+              PINNED_INTL="\$(grep -oE "depends on intl [0-9]+\\.[0-9]+\\.[0-9]+" "\$PUB_TMP" | head -n 1 | awk '{print \$4}')"
+              if [ -n "\$PINNED_INTL" ] && [ -f "pubspec.yaml" ]; then
+                echo "::warning::Detected intl/flutter_localizations conflict — updating pubspec.yaml intl -> ^\${PINNED_INTL}." | tee -a "\$BUILD_LOG"
+                sed -i -E "s/^([[:space:]]*intl:[[:space:]]*).*/\\1^\${PINNED_INTL}/" pubspec.yaml || true
+              elif [ -f "pubspec.yaml" ] && grep -qE "^[[:space:]]*intl:" pubspec.yaml; then
+                echo "::warning::Detected intl version conflict — updating pubspec.yaml intl -> any." | tee -a "\$BUILD_LOG"
+                sed -i -E "s/^([[:space:]]*intl:[[:space:]]*).*/\\1any/" pubspec.yaml || true
+              fi
+              rm -f pubspec.lock
+              if [ "\$attempt" -ge 2 ]; then
+                flutter pub upgrade --major-versions 2>&1 | tee -a "\$BUILD_LOG" || true
+              else
+                flutter pub upgrade 2>&1 | tee -a "\$BUILD_LOG" || true
+              fi
+            else
+              echo "::warning::flutter pub get attempt \$attempt failed; cleaning workspace & repairing pub cache..." | tee -a "\$BUILD_LOG"
+              flutter clean 2>&1 | tee -a "\$BUILD_LOG" || true
+              flutter pub cache repair 2>&1 | tee -a "\$BUILD_LOG" || true
+            fi
+            sleep \$((attempt * 5))
+          done
+          echo "::error::Failed to resolve Flutter packages after 3 attempts." | tee -a "\$BUILD_LOG"
+          exit 1
 
-      - name: Upload APK artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: forge-command-apk
-          path: apk-output/*.apk
-          if-no-files-found: error
-          retention-days: 14
-`;
-  }
-
-  return `name: Build Android APK
-
-on:
-  workflow_dispatch:
-    inputs:
-      build_mode:
-        description: Android APK build mode
-        required: false
-        default: release
-        type: choice
-        options:
-          - release
-          - debug
-
-concurrency:
-  group: \${{ github.workflow }}-\${{ github.ref }}
-  cancel-in-progress: true
-
-jobs:
-  build_apk:
-    name: Assemble Android APK
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-        with:
-          fetch-depth: 1
-
-      - name: Set up JDK 17 with Gradle cache
-        uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '17'
-          cache: gradle
-
-      - name: Build Android Gradle APK
+      - name: Build Android APK with auto-retry & recovery
+        shell: bash
         run: |
+          set -o pipefail
+          cd "\$PROJECT_DIR"
+          BUILD_FLAG="--release"
+          if [ "\${{ inputs.build_mode }}" = "debug" ]; then
+            BUILD_FLAG="--debug"
+          fi
+          APK_TMP="\$RUNNER_TEMP/flutter-build.log"
+          for attempt in 1 2 3; do
+            ACTIVE_FLAG="\$BUILD_FLAG"
+            if [ "\$attempt" -eq 3 ] && [ "\$BUILD_FLAG" = "--release" ]; then
+              echo "::warning::Release build failed twice; trying --debug fallback so an installable APK is produced." | tee -a "\$BUILD_LOG"
+              ACTIVE_FLAG="--debug"
+            fi
+            echo "Flutter APK build (\$ACTIVE_FLAG) attempt \$attempt/3..." | tee -a "\$BUILD_LOG"
+            if flutter build apk \$ACTIVE_FLAG 2>&1 | tee "\$APK_TMP" | tee -a "\$BUILD_LOG"; then
+              exit 0
+            fi
+            if grep -qiE "lower than Flutter's minimum supported version of" "\$APK_TMP"; then
+              REQ_GRADLE="\$(grep -oE "minimum supported version of [0-9]+\\.[0-9]+(\\.[0-9]+)?" "\$APK_TMP" | head -n 1 | awk '{print \$5}')"
+              REQ_GRADLE="\${REQ_GRADLE:-9.3.1}"
+              WRAPPER_FILE="android/gradle/wrapper/gradle-wrapper.properties"
+              if [ -f "\$WRAPPER_FILE" ]; then
+                echo "::warning::Auto-upgrading Gradle wrapper to \${REQ_GRADLE}..." | tee -a "\$BUILD_LOG"
+                sed -i -E "s#(distributionUrl=.*gradle-)[0-9]+\\.[0-9]+(\\.[0-9]+)?(-(all|bin)\\.zip)#\\1\${REQ_GRADLE}\\3#" "\$WRAPPER_FILE" || true
+              fi
+            fi
+            echo "::warning::Flutter build attempt \$attempt failed; running flutter clean && flutter pub get before retry..." | tee -a "\$BUILD_LOG"
+            flutter clean 2>&1 | tee -a "\$BUILD_LOG" || true
+            flutter pub get 2>&1 | tee -a "\$BUILD_LOG" || true
+            sleep \$((attempt * 5))
+          done
+          echo "::error::Flutter APK build failed after 3 attempts." | tee -a "\$BUILD_LOG"
+          exit 1`
+    : `      - name: Build Android Gradle APK with auto-retry & recovery
+        shell: bash
+        run: |
+          set -o pipefail
+          cd "\$PROJECT_DIR"
           if [ -f "./gradlew" ]; then
             chmod +x ./gradlew
             GRADLE_CMD="./gradlew"
           else
             GRADLE_CMD="gradle"
           fi
-          if [ "\${{ inputs.build_mode }}" = "debug" ]; then
-            \$GRADLE_CMD assembleDebug --no-daemon --parallel --build-cache
+
+          run_gradle_build() {
+            if [ "\${{ inputs.build_mode }}" = "debug" ]; then
+              \$GRADLE_CMD assembleDebug --no-daemon --parallel --build-cache
+            else
+              \$GRADLE_CMD assembleRelease --no-daemon --parallel --build-cache || \$GRADLE_CMD assembleDebug --no-daemon --parallel --build-cache
+            fi
+          }
+
+          for attempt in 1 2 3; do
+            echo "Gradle APK build attempt \$attempt/3..." | tee -a "\$BUILD_LOG"
+            if run_gradle_build 2>&1 | tee -a "\$BUILD_LOG"; then
+              exit 0
+            fi
+            echo "::warning::Gradle build attempt \$attempt failed; cleaning build & refreshing dependencies..." | tee -a "\$BUILD_LOG"
+            \$GRADLE_CMD clean --no-daemon 2>&1 | tee -a "\$BUILD_LOG" || true
+            sleep \$((attempt * 5))
+          done
+          echo "::error::Gradle APK build failed after 3 attempts." | tee -a "\$BUILD_LOG"
+          exit 1`;
+
+  return `${FORGE_WORKFLOW_MARKER}
+name: Build Android APK
+
+on:
+  workflow_dispatch:
+    inputs:
+      build_mode:
+        description: Android APK build mode
+        required: false
+        default: release
+        type: choice
+        options:
+          - release
+          - debug
+
+permissions:
+  contents: write
+  actions: read
+
+concurrency:
+  group: \${{ github.workflow }}-\${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build_apk:
+    name: Assemble Android APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+          token: \${{ secrets.GH_PAT || github.token }}
+
+      - name: Pre-flight environment & secrets check
+        shell: bash
+        env:
+          FIREBASE_API_KEY_SET: \${{ secrets.FIREBASE_API_KEY != '' || vars.FIREBASE_API_KEY != '' }}
+          GH_PAT_SET: \${{ secrets.GH_PAT != '' }}
+          DISABLE_HMR_VAL: \${{ vars.DISABLE_HMR }}
+        run: |
+          echo "=== Pre-flight Environment & Secrets Check ==="
+          if [ "\$FIREBASE_API_KEY_SET" != "true" ]; then
+            echo "::warning::Missing variable/secret: FIREBASE_API_KEY — falling back to bundled Firebase config if available."
           else
-            \$GRADLE_CMD assembleRelease --no-daemon --parallel --build-cache || \$GRADLE_CMD assembleDebug --no-daemon --parallel --build-cache
+            echo "✓ FIREBASE_API_KEY is configured."
+          fi
+          if [ -z "\$DISABLE_HMR_VAL" ]; then
+            echo "::warning::Missing variable: DISABLE_HMR — defaulting DISABLE_HMR=true for CI build."
+            echo "DISABLE_HMR=true" >> "\$GITHUB_ENV"
+          else
+            echo "DISABLE_HMR=\$DISABLE_HMR_VAL" >> "\$GITHUB_ENV"
+            echo "✓ DISABLE_HMR=\$DISABLE_HMR_VAL is configured."
+          fi
+          if [ "\$GH_PAT_SET" != "true" ]; then
+            echo "::warning::Missing secret: GH_PAT — checkout used default GITHUB_TOKEN fallback."
+          else
+            echo "✓ GH_PAT secret is configured."
           fi
 
-      - name: Collect APK artifact
+      - name: Detect dynamic project paths
+        id: paths
         shell: bash
         run: |
-          mkdir -p apk-output
-          find . -path "./apk-output" -prune -o -type f -name "*.apk" -exec cp {} apk-output/ \\;
-          ls -lh apk-output
+          ${
+            isFlutter
+              ? `TARGET_FILE="$(find . -maxdepth 4 -name 'pubspec.yaml' -not -path '*/.*' -not -path './node_modules/*' | awk '{print length, \$0}' | sort -n | head -n 1 | cut -d' ' -f2-)"`
+              : `TARGET_FILE="$(find . -maxdepth 4 \\( -name 'gradlew' -o -name 'build.gradle' -o -name 'build.gradle.kts' \\) -not -path '*/.*' -not -path './node_modules/*' | awk '{print length, \$0}' | sort -n | head -n 1 | cut -d' ' -f2-)"`
+          }
+          GRADLEW_PATH="$(find . -maxdepth 4 -name 'gradlew' -not -path '*/.*' -not -path './node_modules/*' | awk '{print length, \$0}' | sort -n | head -n 1 | cut -d' ' -f2-)"
+          PKG_PATH="$(find . -maxdepth 4 -name 'package.json' -not -path '*/.*' -not -path './node_modules/*' | awk '{print length, \$0}' | sort -n | head -n 1 | cut -d' ' -f2-)"
+          if [ -n "\$TARGET_FILE" ]; then
+            PROJECT_DIR="$(cd "$(dirname "\$TARGET_FILE")" && pwd)"
+          else
+            FALLBACK_TARGET="$(find . -maxdepth 4 \\( -name 'pubspec.yaml' -o -name 'build.gradle' -o -name 'build.gradle.kts' \\) -not -path '*/.*' -not -path './node_modules/*' | awk '{print length, \$0}' | sort -n | head -n 1 | cut -d' ' -f2-)"
+            if [ -z "\$FALLBACK_TARGET" ]; then
+              echo "::error::No Flutter (pubspec.yaml) or Android Gradle (gradlew / build.gradle) project found in repository."
+              exit 1
+            fi
+            PROJECT_DIR="$(cd "$(dirname "\$FALLBACK_TARGET")" && pwd)"
+          fi
+          WRAPPER_JAR_PATH="$(find . -maxdepth 5 -name 'gradle-wrapper.jar' -not -path '*/.*' -not -path './node_modules/*' | head -n 1)"
+          if [ -n "\$GRADLEW_PATH" ] && [ -n "\$WRAPPER_JAR_PATH" ]; then
+            echo "has_gradlew=true" >> "\$GITHUB_OUTPUT"
+          else
+            echo "has_gradlew=false" >> "\$GITHUB_OUTPUT"
+          fi
+          HAS_MOBILE_NODE="false"
+          if [ -n "\$PKG_PATH" ]; then
+            if ${isFlutter ? `grep -qE '"(react-native|expo|@capacitor/|cordova|@ionic/|build:android)"' "\$PKG_PATH"` : 'true'}; then
+              HAS_MOBILE_NODE="true"
+              echo "NODE_DIR=$(cd "$(dirname "\$PKG_PATH")" && pwd)" >> "\$GITHUB_ENV"
+            fi
+          fi
+          echo "has_node=\$HAS_MOBILE_NODE" >> "\$GITHUB_OUTPUT"
+          echo "PROJECT_DIR=\$PROJECT_DIR" >> "\$GITHUB_ENV"
+          echo "BUILD_LOG=\$RUNNER_TEMP/forge-build.log" >> "\$GITHUB_ENV"
+          echo "Resolved PROJECT_DIR=\$PROJECT_DIR"
+
+      - name: Set up JDK 17 with Gradle cache
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: gradle
+
+      - name: Set up Gradle 9.3.1 (when gradlew wrapper is absent)
+        if: steps.paths.outputs.has_gradlew == 'false'
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '9.3.1'
+
+      - name: Ensure Gradle Wrapper & execute permissions
+        shell: bash
+        run: |
+          if [ -d "\$PROJECT_DIR/android" ]; then
+            if [ ! -f "\$PROJECT_DIR/android/gradlew" ] || [ ! -f "\$PROJECT_DIR/android/gradle/wrapper/gradle-wrapper.jar" ]; then
+              echo "::notice::Bootstrapping missing Gradle Wrapper in android/..."
+              (cd "\$PROJECT_DIR/android" && gradle wrapper --gradle-version 9.3.1 --distribution-type all)
+            fi
+            chmod +x "\$PROJECT_DIR/android/gradlew"
+          elif [ -f "\$PROJECT_DIR/build.gradle" ] || [ -f "\$PROJECT_DIR/build.gradle.kts" ]; then
+            if [ ! -f "\$PROJECT_DIR/gradlew" ] || [ ! -f "\$PROJECT_DIR/gradle/wrapper/gradle-wrapper.jar" ]; then
+              echo "::notice::Bootstrapping missing Gradle Wrapper in project root..."
+              (cd "\$PROJECT_DIR" && gradle wrapper --gradle-version 9.3.1 --distribution-type all)
+            fi
+            chmod +x "\$PROJECT_DIR/gradlew"
+          fi
+
+      - name: Cache Gradle & Pub dependencies
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+            ~/.pub-cache
+          key: \${{ runner.os }}-forge-deps-\${{ hashFiles('**/pubspec.lock', '**/pubspec.yaml', '**/*.gradle*', '**/gradle-wrapper.properties') }}
+          restore-keys: |
+            \${{ runner.os }}-forge-deps-
+
+      - name: Set up Node.js (if mobile package.json present)
+        if: steps.paths.outputs.has_node == 'true'
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Cache npm packages
+        if: steps.paths.outputs.has_node == 'true'
+        uses: actions/cache@v4
+        with:
+          path: ~/.npm
+          key: \${{ runner.os }}-npm-\${{ hashFiles('**/package-lock.json', '**/package.json') }}
+          restore-keys: |
+            \${{ runner.os }}-npm-
+
+      - name: Install Node dependencies with auto-retry & recovery
+        if: steps.paths.outputs.has_node == 'true'
+        shell: bash
+        run: |
+          set -o pipefail
+          cd "\$NODE_DIR"
+          for attempt in 1 2 3; do
+            echo "npm install attempt \$attempt/3..." | tee -a "\$BUILD_LOG"
+            if [ "\$attempt" -eq 1 ] && [ -f "package-lock.json" ]; then
+              if npm ci --prefer-offline 2>&1 | tee -a "\$BUILD_LOG"; then
+                exit 0
+              fi
+            elif npm install --legacy-peer-deps 2>&1 | tee -a "\$BUILD_LOG"; then
+              exit 0
+            fi
+            echo "::warning::npm install attempt \$attempt failed; cleaning npm cache and retrying..." | tee -a "\$BUILD_LOG"
+            npm cache clean --force 2>&1 | tee -a "\$BUILD_LOG" || true
+            rm -rf node_modules
+            sleep \$((attempt * 4))
+          done
+          exit 1
+
+${stackBuildSection}
+
+      - name: Collect APK artifact dynamically
+        shell: bash
+        run: |
+          OUTPUT_DIR="\$GITHUB_WORKSPACE/apk-output"
+          mkdir -p "\$OUTPUT_DIR"
+          find "\$GITHUB_WORKSPACE" -path "\$OUTPUT_DIR" -prune -o -type f -name "*.apk" -print -exec cp {} "\$OUTPUT_DIR"/ \\;
+          APK_COUNT="$(find "\$OUTPUT_DIR" -maxdepth 1 -type f -name '*.apk' | wc -l)"
+          if [ "\$APK_COUNT" -eq 0 ]; then
+            echo "::error::Build completed without producing any .apk file."
+            exit 1
+          fi
+          ls -lh "\$OUTPUT_DIR"
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
@@ -627,6 +808,27 @@ jobs:
           path: apk-output/*.apk
           if-no-files-found: error
           retention-days: 14
+
+      - name: Failure diagnostics & environment summary
+        if: failure()
+        shell: bash
+        run: |
+          echo "=== Forge Command Build Failure Diagnostics ==="
+          echo "Repository: \${{ github.repository }}"
+          echo "Branch / Ref: \${{ github.ref_name }} (\${{ github.sha }})"
+          echo "Workflow: \${{ github.workflow }} | Run #\${{ github.run_number }}"
+          echo "Project Dir: \${PROJECT_DIR:-unknown}"
+          java -version 2>&1 || true
+          gradle -v 2>/dev/null | head -n 5 || true
+          node -v 2>/dev/null || true
+          flutter --version 2>/dev/null || true
+          df -h "\$GITHUB_WORKSPACE" || true
+          echo "--- Last 80 Lines of Build Log ---"
+          if [ -n "\$BUILD_LOG" ] && [ -f "\$BUILD_LOG" ]; then
+            tail -n 80 "\$BUILD_LOG"
+          else
+            echo "No captured build log found."
+          fi
 `;
 }
 
@@ -847,8 +1049,39 @@ export async function dispatchApkBuildWorkflow(params: {
 
   workflows.sort((a, b) => scoreWorkflowForApk(b) - scoreWorkflowForApk(a));
 
+  const forgeWf = workflows.find((w) =>
+    (w.path ?? '').endsWith('/forge-apk-build.yml')
+  );
+
+  // If forge-apk-build.yml already exists, verify it is on the latest hardened v3 template.
+  if (forgeWf) {
+    try {
+      const existingRes = await fetch(
+        `${GITHUB_API_BASE}/repos/${owner}/${repo}/contents/${FORGE_WORKFLOW_PATH}?ref=${encodeURIComponent(branch)}`,
+        { headers: buildHeaders(accessToken) }
+      );
+      if (existingRes.ok) {
+        const existingJson = (await existingRes.json()) as {
+          content?: string;
+        };
+        const decoded = existingJson.content
+          ? atob(existingJson.content.replace(/\s+/g, ''))
+          : '';
+        if (!decoded.includes(FORGE_WORKFLOW_MARKER)) {
+          await commitForgeApkWorkflow(owner, repo, branch, stack, accessToken);
+          await new Promise((resolve) => setTimeout(resolve, 1200));
+        }
+      }
+    } catch {
+      // If workflow upgrade cannot be written (e.g. missing workflow scope), still try dispatching existing workflow.
+    }
+  }
+
   for (const wf of workflows) {
     const isForge = (wf.path ?? '').endsWith('/forge-apk-build.yml');
+    if (!isForge && scoreWorkflowForApk(wf) < 25) {
+      continue;
+    }
     const attempt = await postWorkflowDispatch(
       owner,
       repo,
@@ -1067,6 +1300,7 @@ export async function pollGitHubWorkflowRun(params: {
   ];
 
   const primaryJob = jobsRes?.jobs?.[0];
+  let failedStep: string | undefined;
   if (primaryJob?.steps && primaryJob.steps.length > 0) {
     for (const s of primaryJob.steps.slice(0, 15)) {
       const symbol =
@@ -1078,6 +1312,9 @@ export async function pollGitHubWorkflowRun(params: {
               ? '⟳'
               : '○';
       if (s.name?.trim()) {
+        if (s.conclusion === 'failure' && !failedStep) {
+          failedStep = s.name.trim().slice(0, 120);
+        }
         steps.push(`${symbol} ${s.name.trim()}`);
       }
     }
@@ -1112,6 +1349,7 @@ export async function pollGitHubWorkflowRun(params: {
     status,
     duration,
     steps: steps.slice(0, 20).map((s) => s.slice(0, 200)),
+    failedStep,
     githubRunId: run.id,
     runUrl: isValidGitHubRunUrl(run.html_url) ? run.html_url : undefined,
     artifact,
