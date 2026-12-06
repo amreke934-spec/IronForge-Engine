@@ -1,4 +1,4 @@
-# forge-command-workflow: v4
+# forge-command-workflow: v5
 name: Build Android APK
 
 on:
@@ -101,11 +101,11 @@ jobs:
           java-version: '17'
           cache: gradle
 
-      - name: Set up Gradle 8.10.2 (when gradlew wrapper is absent)
+      - name: Set up Gradle 9.3.1 (when gradlew wrapper is absent)
         if: steps.paths.outputs.has_gradlew == 'false'
         uses: gradle/actions/setup-gradle@v4
         with:
-          gradle-version: '8.10.2'
+          gradle-version: '9.3.1'
 
       - name: Cache Gradle & Pub dependencies
         uses: actions/cache@v4
@@ -209,6 +209,7 @@ jobs:
           if [ "${{ inputs.build_mode }}" = "debug" ]; then
             BUILD_FLAG="--debug"
           fi
+          APK_TMP="$RUNNER_TEMP/flutter-build.log"
           for attempt in 1 2 3; do
             ACTIVE_FLAG="$BUILD_FLAG"
             if [ "$attempt" -eq 3 ] && [ "$BUILD_FLAG" = "--release" ]; then
@@ -216,8 +217,17 @@ jobs:
               ACTIVE_FLAG="--debug"
             fi
             echo "Flutter APK build ($ACTIVE_FLAG) attempt $attempt/3..." | tee -a "$BUILD_LOG"
-            if flutter build apk $ACTIVE_FLAG 2>&1 | tee -a "$BUILD_LOG"; then
+            if flutter build apk $ACTIVE_FLAG 2>&1 | tee "$APK_TMP" | tee -a "$BUILD_LOG"; then
               exit 0
+            fi
+            if grep -qiE "lower than Flutter's minimum supported version of" "$APK_TMP"; then
+              REQ_GRADLE="$(grep -oE "minimum supported version of [0-9]+\.[0-9]+(\.[0-9]+)?" "$APK_TMP" | head -n 1 | awk '{print $5}')"
+              REQ_GRADLE="${REQ_GRADLE:-9.3.1}"
+              WRAPPER_FILE="android/gradle/wrapper/gradle-wrapper.properties"
+              if [ -f "$WRAPPER_FILE" ]; then
+                echo "::warning::Auto-upgrading Gradle wrapper to ${REQ_GRADLE}..." | tee -a "$BUILD_LOG"
+                sed -i -E "s#(distributionUrl=.*gradle-)[0-9]+\.[0-9]+(\.[0-9]+)?(-(all|bin)\.zip)#\1${REQ_GRADLE}\3#" "$WRAPPER_FILE" || true
+              fi
             fi
             echo "::warning::Flutter build attempt $attempt failed; running flutter clean && flutter pub get before retry..." | tee -a "$BUILD_LOG"
             flutter clean 2>&1 | tee -a "$BUILD_LOG" || true
