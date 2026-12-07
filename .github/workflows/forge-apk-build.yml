@@ -1,4 +1,4 @@
-# forge-command-workflow: v5
+# forge-command-workflow: v6
 name: Build Android APK
 
 on:
@@ -77,7 +77,8 @@ jobs:
             fi
             PROJECT_DIR="$(cd "$(dirname "$FALLBACK_TARGET")" && pwd)"
           fi
-          if [ -n "$GRADLEW_PATH" ]; then
+          WRAPPER_JAR_PATH="$(find . -maxdepth 5 -name 'gradle-wrapper.jar' -not -path '*/.*' -not -path './node_modules/*' | head -n 1)"
+          if [ -n "$GRADLEW_PATH" ] && [ -n "$WRAPPER_JAR_PATH" ]; then
             echo "has_gradlew=true" >> "$GITHUB_OUTPUT"
           else
             echo "has_gradlew=false" >> "$GITHUB_OUTPUT"
@@ -106,6 +107,23 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '9.3.1'
+
+      - name: Ensure Gradle Wrapper & execute permissions
+        shell: bash
+        run: |
+          if [ -d "$PROJECT_DIR/android" ]; then
+            if [ ! -f "$PROJECT_DIR/android/gradlew" ] || [ ! -f "$PROJECT_DIR/android/gradle/wrapper/gradle-wrapper.jar" ]; then
+              echo "::notice::Bootstrapping missing Gradle Wrapper in android/..."
+              (cd "$PROJECT_DIR/android" && gradle wrapper --gradle-version 9.3.1 --distribution-type all)
+            fi
+            chmod +x "$PROJECT_DIR/android/gradlew"
+          elif [ -f "$PROJECT_DIR/build.gradle" ] || [ -f "$PROJECT_DIR/build.gradle.kts" ]; then
+            if [ ! -f "$PROJECT_DIR/gradlew" ] || [ ! -f "$PROJECT_DIR/gradle/wrapper/gradle-wrapper.jar" ]; then
+              echo "::notice::Bootstrapping missing Gradle Wrapper in project root..."
+              (cd "$PROJECT_DIR" && gradle wrapper --gradle-version 9.3.1 --distribution-type all)
+            fi
+            chmod +x "$PROJECT_DIR/gradlew"
+          fi
 
       - name: Cache Gradle & Pub dependencies
         uses: actions/cache@v4
