@@ -1,39 +1,16 @@
 import {
-  lazy,
-  Suspense,
   useCallback,
   useEffect,
   useRef,
   useState,
 } from 'react';
 import { AnimatePresence, motion, MotionConfig } from 'motion/react';
+import { DashboardScreen } from './components/DashboardScreen';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { MobileLoginScreen } from './components/MobileLoginScreen';
 import { FirebaseProvider, useFirebaseAuth } from './contexts/FirebaseContext';
 import { LocaleProvider, useLocale } from './i18n/LocaleContext';
 import { syncGitHubWorkspace } from './services/firebaseWorkspace';
-
-const LazyDashboardScreen = lazy(() =>
-  import('./components/DashboardScreen').then((module) => ({
-    default: module.DashboardScreen,
-  }))
-);
-
-function DashboardLoadingFrame() {
-  return (
-    <div className="flex h-full w-full flex-col bg-[#0A0D12] p-5">
-      <div className="h-12 w-full animate-pulse rounded-xl bg-[#12161F]" />
-      <div className="mt-6 flex justify-center gap-5">
-        <div className="h-[138px] w-[138px] animate-pulse rounded-full bg-[#12161F]" />
-        <div className="h-[138px] w-[138px] animate-pulse rounded-full bg-[#12161F]" />
-      </div>
-      <div className="mt-8 space-y-3">
-        <div className="h-28 w-full animate-pulse rounded-[16px] bg-[#12161F]" />
-        <div className="h-28 w-full animate-pulse rounded-[16px] bg-[#12161F]" />
-      </div>
-    </div>
-  );
-}
 
 function ForgeCommandShell() {
   const {
@@ -157,12 +134,10 @@ function ForgeCommandShell() {
               transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
               className="h-full w-full"
             >
-              <Suspense fallback={<DashboardLoadingFrame />}>
-                <LazyDashboardScreen
-                  onSignOut={handleSignOut}
-                  onAccountDeleted={handleAccountDeleted}
-                />
-              </Suspense>
+              <DashboardScreen
+                onSignOut={handleSignOut}
+                onAccountDeleted={handleAccountDeleted}
+              />
             </motion.div>
           ) : (
             <motion.div

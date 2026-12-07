@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import '../../controllers/locale_controller.dart';
 import '../../l10n/l10n_helpers.dart';
 import '../../models/user_profile.dart';
@@ -69,9 +71,25 @@ class _SettingsTabState extends State<SettingsTab> {
       if (error.code == 'operation-not-allowed') {
         return l10n.githubProviderDisabledError;
       }
-      return l10n.firebaseSyncError;
-    } catch (_) {
-      return l10n.firebaseSyncError;
+      return FirebaseWorkspaceService.formatSyncErrorMessage(
+        l10n.firebaseSyncError,
+        error,
+      );
+    } on FirebaseException catch (error) {
+      return FirebaseWorkspaceService.formatSyncErrorMessage(
+        l10n.firebaseSyncError,
+        error,
+      );
+    } on PlatformException catch (error) {
+      return FirebaseWorkspaceService.formatSyncErrorMessage(
+        l10n.firebaseSyncError,
+        error,
+      );
+    } catch (error) {
+      return FirebaseWorkspaceService.formatSyncErrorMessage(
+        l10n.firebaseSyncError,
+        error,
+      );
     }
   }
 

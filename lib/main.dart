@@ -1,5 +1,6 @@
 import 'dart:ui';
 import 'package:firebase_core/firebase_core.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'config/firebase_options.dart';
@@ -39,9 +40,19 @@ Future<void> main() async {
   };
 
   try {
-    await Firebase.initializeApp(options: ForgeFirebaseOptions.web);
-  } catch (_) {
-    // Keep app resilient even if network/init throws during cold boot.
+    if (kIsWeb) {
+      await Firebase.initializeApp(options: ForgeFirebaseOptions.web);
+    } else if (defaultTargetPlatform == TargetPlatform.android) {
+      // Rely exclusively on android/app/google-services.json on Android.
+      await Firebase.initializeApp();
+    } else {
+      await Firebase.initializeApp(
+        options: ForgeFirebaseOptions.currentPlatform,
+      );
+    }
+    FirebaseWorkspaceService.clearInitializationError();
+  } catch (error) {
+    FirebaseWorkspaceService.recordInitializationError(error);
   }
 
   await SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);

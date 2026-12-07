@@ -1,0 +1,39 @@
+{
+  "project_info": {
+    "project_number": "412828078058",
+    "project_id": "eighth-research-q6shk",
+    "storage_bucket": "eighth-research-q6shk.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:412828078058:android:5772b9d7ac048f11542c93",
+        "android_client_info": {
+          "package_name": "com.amreke934spec.ironforgeengine"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "412828078058-a8av83u94juraku3q13iabo51jdktpsl.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyC5oe5ZliYCh5jwRzHLdYjPF5wUUoYlK_M"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "412828078058-a8av83u94juraku3q13iabo51jdktpsl.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

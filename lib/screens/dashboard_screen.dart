@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
 import '../controllers/locale_controller.dart';
 import '../l10n/l10n_helpers.dart';
@@ -117,9 +119,22 @@ class _DashboardScreenState extends State<DashboardScreen> {
         _nextBuildNumber = logs.isNotEmpty ? logs.first.buildNumber + 1 : 1;
         _isLoadingRepos = false;
       });
-    } catch (_) {
+    } catch (error) {
       if (!mounted) return;
       setState(() => _isLoadingRepos = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            FirebaseWorkspaceService.formatSyncErrorMessage(
+              context.l10n.firebaseSyncError,
+              error,
+            ),
+          ),
+          duration: const Duration(seconds: 8),
+          backgroundColor: ForgeColors.surfaceElevated,
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
     }
   }
 
@@ -169,17 +184,59 @@ class _DashboardScreenState extends State<DashboardScreen> {
           error.code != 'cancelled-popup-request') {
         messenger.showSnackBar(
           SnackBar(
-            content: Text(l10n.firebaseSyncError),
+            content: Text(
+              FirebaseWorkspaceService.formatSyncErrorMessage(
+                l10n.firebaseSyncError,
+                error,
+              ),
+            ),
+            duration: const Duration(seconds: 8),
             backgroundColor: ForgeColors.surfaceElevated,
             behavior: SnackBarBehavior.floating,
           ),
         );
       }
-    } catch (_) {
+    } on FirebaseException catch (error) {
       if (!mounted) return;
       messenger.showSnackBar(
         SnackBar(
-          content: Text(l10n.firebaseSyncError),
+          content: Text(
+            FirebaseWorkspaceService.formatSyncErrorMessage(
+              l10n.firebaseSyncError,
+              error,
+            ),
+          ),
+          duration: const Duration(seconds: 8),
+          backgroundColor: ForgeColors.surfaceElevated,
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+    } on PlatformException catch (error) {
+      if (!mounted) return;
+      messenger.showSnackBar(
+        SnackBar(
+          content: Text(
+            FirebaseWorkspaceService.formatSyncErrorMessage(
+              l10n.firebaseSyncError,
+              error,
+            ),
+          ),
+          duration: const Duration(seconds: 8),
+          backgroundColor: ForgeColors.surfaceElevated,
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+    } catch (error) {
+      if (!mounted) return;
+      messenger.showSnackBar(
+        SnackBar(
+          content: Text(
+            FirebaseWorkspaceService.formatSyncErrorMessage(
+              l10n.firebaseSyncError,
+              error,
+            ),
+          ),
+          duration: const Duration(seconds: 8),
           backgroundColor: ForgeColors.surfaceElevated,
           behavior: SnackBarBehavior.floating,
         ),
@@ -223,11 +280,17 @@ class _DashboardScreenState extends State<DashboardScreen> {
           behavior: SnackBarBehavior.floating,
         ),
       );
-    } catch (_) {
+    } catch (error) {
       if (!mounted) return;
       messenger.showSnackBar(
         SnackBar(
-          content: Text(l10n.firebaseSyncError),
+          content: Text(
+            FirebaseWorkspaceService.formatSyncErrorMessage(
+              l10n.firebaseSyncError,
+              error,
+            ),
+          ),
+          duration: const Duration(seconds: 8),
           backgroundColor: ForgeColors.surfaceElevated,
           behavior: SnackBarBehavior.floating,
         ),
@@ -273,11 +336,17 @@ class _DashboardScreenState extends State<DashboardScreen> {
           behavior: SnackBarBehavior.floating,
         ),
       );
-    } catch (_) {
+    } catch (error) {
       if (!mounted) return;
       messenger.showSnackBar(
         SnackBar(
-          content: Text(l10n.firebaseSyncError),
+          content: Text(
+            FirebaseWorkspaceService.formatSyncErrorMessage(
+              l10n.firebaseSyncError,
+              error,
+            ),
+          ),
+          duration: const Duration(seconds: 8),
           backgroundColor: ForgeColors.surfaceElevated,
           behavior: SnackBarBehavior.floating,
         ),
@@ -381,11 +450,15 @@ class _DashboardScreenState extends State<DashboardScreen> {
             'GITHUB_WORKFLOW_PERMISSION_DENIED' =>
               l10n.githubWorkflowPermissionError,
             'GITHUB_ACTIONS_DISABLED' => l10n.githubActionsDisabledError,
-            _ => l10n.firebaseSyncError,
+            _ => FirebaseWorkspaceService.formatSyncErrorMessage(
+                l10n.firebaseSyncError,
+                retryError,
+              ),
           };
           messenger.showSnackBar(
             SnackBar(
               content: Text(message),
+              duration: const Duration(seconds: 8),
               backgroundColor: ForgeColors.surfaceElevated,
               behavior: SnackBarBehavior.floating,
             ),
@@ -393,23 +466,34 @@ class _DashboardScreenState extends State<DashboardScreen> {
           return;
         } on FirebaseAuthException catch (authError) {
           if (!mounted) return;
+          final baseMsg = authError.code == 'popup-blocked'
+              ? l10n.popupBlockedError
+              : l10n.githubWorkflowScopeError;
           messenger.showSnackBar(
             SnackBar(
               content: Text(
-                authError.code == 'popup-blocked'
-                    ? l10n.popupBlockedError
-                    : l10n.githubWorkflowScopeError,
+                FirebaseWorkspaceService.formatSyncErrorMessage(
+                  baseMsg,
+                  authError,
+                ),
               ),
+              duration: const Duration(seconds: 8),
               backgroundColor: ForgeColors.surfaceElevated,
               behavior: SnackBarBehavior.floating,
             ),
           );
           return;
-        } catch (_) {
+        } catch (error) {
           if (!mounted) return;
           messenger.showSnackBar(
             SnackBar(
-              content: Text(l10n.firebaseSyncError),
+              content: Text(
+                FirebaseWorkspaceService.formatSyncErrorMessage(
+                  l10n.firebaseSyncError,
+                  error,
+                ),
+              ),
+              duration: const Duration(seconds: 8),
               backgroundColor: ForgeColors.surfaceElevated,
               behavior: SnackBarBehavior.floating,
             ),
@@ -423,22 +507,32 @@ class _DashboardScreenState extends State<DashboardScreen> {
           'GITHUB_WORKFLOW_PERMISSION_DENIED' =>
             l10n.githubWorkflowPermissionError,
           'GITHUB_ACTIONS_DISABLED' => l10n.githubActionsDisabledError,
-          _ => l10n.firebaseSyncError,
+          _ => FirebaseWorkspaceService.formatSyncErrorMessage(
+              l10n.firebaseSyncError,
+              firstError,
+            ),
         };
         messenger.showSnackBar(
           SnackBar(
             content: Text(message),
+            duration: const Duration(seconds: 8),
             backgroundColor: ForgeColors.surfaceElevated,
             behavior: SnackBarBehavior.floating,
           ),
         );
         return;
       }
-    } catch (_) {
+    } catch (error) {
       if (!mounted) return;
       messenger.showSnackBar(
         SnackBar(
-          content: Text(l10n.firebaseSyncError),
+          content: Text(
+            FirebaseWorkspaceService.formatSyncErrorMessage(
+              l10n.firebaseSyncError,
+              error,
+            ),
+          ),
+          duration: const Duration(seconds: 8),
           backgroundColor: ForgeColors.surfaceElevated,
           behavior: SnackBarBehavior.floating,
         ),

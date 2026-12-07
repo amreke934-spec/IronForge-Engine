@@ -4,6 +4,7 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_storage/firebase_storage.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import '../config/firebase_options.dart';
 import '../models/build_log_entry.dart';
 import '../models/repository_item.dart';
@@ -50,6 +51,7 @@ class FirebaseWorkspaceService {
 
   // Strictly held in runtime memory only — never persisted to local storage or Firestore.
   static String? _inMemoryGithubAccessToken;
+  static Object? _initializationError;
 
   static String? get githubAccessToken => _inMemoryGithubAccessToken;
 
@@ -58,6 +60,45 @@ class FirebaseWorkspaceService {
       _inMemoryGithubAccessToken!.isNotEmpty;
 
   static bool get isReady => Firebase.apps.isNotEmpty;
+
+  static Object? get initializationError => _initializationError;
+
+  static void recordInitializationError(Object error) {
+    _initializationError = error;
+  }
+
+  static void clearInitializationError() {
+    _initializationError = null;
+  }
+
+  static String formatFirebaseError(Object error) {
+    if (error is FirebaseAuthException) {
+      final msg = error.message?.trim() ?? '';
+      return msg.isNotEmpty
+          ? 'FirebaseAuthException(${error.code}): $msg'
+          : 'FirebaseAuthException(${error.code})';
+    }
+    if (error is FirebaseException) {
+      final msg = error.message?.trim() ?? '';
+      final prefix = 'FirebaseException[${error.plugin}/${error.code}]';
+      return msg.isNotEmpty ? '$prefix: $msg' : prefix;
+    }
+    if (error is PlatformException) {
+      final msg = error.message?.trim() ?? '';
+      return msg.isNotEmpty
+          ? 'PlatformException(${error.code}): $msg'
+          : 'PlatformException(${error.code})';
+    }
+    final raw = error.toString().trim();
+    if (raw.isEmpty) return '';
+    return raw.length > 220 ? '${raw.substring(0, 220)}…' : raw;
+  }
+
+  static String formatSyncErrorMessage(String baseMessage, Object error) {
+    final details = formatFirebaseError(error);
+    if (details.isEmpty) return baseMessage;
+    return '$baseMessage\n$details';
+  }
 
   static FirebaseAuth get _auth => FirebaseAuth.instance;
 
@@ -177,14 +218,15 @@ class FirebaseWorkspaceService {
       'updatedAt': FieldValue.serverTimestamp(),
     };
 
-    final email = user.email;
+    final email = user.email?.trim();
     if (email != null && email.isNotEmpty && email.length <= 254) {
       payload['email'] = email;
     }
 
-    final photoUrl = user.photoURL;
+    final photoUrl = user.photoURL?.trim();
     if (photoUrl != null &&
         _httpsUrlPattern.hasMatch(photoUrl) &&
+        photoUrl.length >= 10 &&
         photoUrl.length <= 512) {
       payload['avatarUrl'] = photoUrl;
     }
@@ -260,9 +302,10 @@ class FirebaseWorkspaceService {
     final userData = userSnap.data();
     if (ghProfile != null && userSnap.exists && userData != null) {
       final nextHandle = _sanitizeHandle(user, loginOverride: ghProfile.login);
-      final rawAvatar = ghProfile.avatarUrl;
+      final rawAvatar = ghProfile.avatarUrl?.trim();
       final nextAvatar = rawAvatar != null &&
               _httpsUrlPattern.hasMatch(rawAvatar) &&
+              rawAvatar.length >= 10 &&
               rawAvatar.length <= 512
           ? rawAvatar
           : null;
@@ -377,9 +420,12 @@ class FirebaseWorkspaceService {
         'createdAt': FieldValue.serverTimestamp(),
         'updatedAt': FieldValue.serverTimestamp(),
       };
-      if (run.repoUrl != null &&
-          RepositoryItem.isValidGitHubRepoUrl(run.repoUrl!)) {
-        logPayload['repoUrl'] = run.repoUrl!.trim();
+      final safeRunRepoUrl = run.repoUrl?.trim();
+      if (safeRunRepoUrl != null &&
+          safeRunRepoUrl.length >= 19 &&
+          safeRunRepoUrl.length <= _maxUrlLen &&
+          RepositoryItem.isValidGitHubRepoUrl(safeRunRepoUrl)) {
+        logPayload['repoUrl'] = safeRunRepoUrl;
       }
       if (run.githubRunId != null && run.githubRunId! >= 1) {
         logPayload['githubRunId'] = run.githubRunId;

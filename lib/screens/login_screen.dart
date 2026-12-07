@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import '../controllers/locale_controller.dart';
 import '../l10n/l10n_helpers.dart';
 import '../services/firebase_workspace_service.dart';
@@ -35,14 +37,20 @@ class _LoginScreenState extends State<LoginScreen> {
     super.initState();
 
     if (FirebaseWorkspaceService.isReady) {
-      _authSubscription =
-          FirebaseWorkspaceService.authStateChanges().listen((user) {
-        if (!mounted) return;
-        if (user != null) {
+      _authSubscription = FirebaseWorkspaceService.authStateChanges().listen(
+        (user) {
+          if (!mounted) return;
+          if (user != null) {
+            setState(() => _isAuthorizing = false);
+            _navigateToDashboard();
+          }
+        },
+        onError: (Object error) {
+          if (!mounted) return;
           setState(() => _isAuthorizing = false);
-          _navigateToDashboard();
-        }
-      });
+          _showSyncError(context.l10n.firebaseSyncError, error);
+        },
+      );
     }
 
     if (widget.accountDeleted) {
@@ -78,9 +86,35 @@ class _LoginScreenState extends State<LoginScreen> {
     );
   }
 
+  void _showSyncError(String baseMessage, Object error) {
+    if (!mounted) return;
+    final detailedMessage = FirebaseWorkspaceService.formatSyncErrorMessage(
+      baseMessage,
+      error,
+    );
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(detailedMessage),
+        duration: const Duration(seconds: 8),
+        backgroundColor: ForgeColors.surfaceElevated,
+        behavior: SnackBarBehavior.floating,
+      ),
+    );
+  }
+
   Future<void> _handleGitHubSignIn() async {
     if (_isAuthorizing) return;
     setState(() => _isAuthorizing = true);
+
+    if (!FirebaseWorkspaceService.isReady &&
+        FirebaseWorkspaceService.initializationError != null) {
+      setState(() => _isAuthorizing = false);
+      _showSyncError(
+        context.l10n.firebaseSyncError,
+        FirebaseWorkspaceService.initializationError!,
+      );
+      return;
+    }
 
     if (FirebaseWorkspaceService.isReady) {
       try {
@@ -89,26 +123,20 @@ class _LoginScreenState extends State<LoginScreen> {
         if (!mounted) return;
         if (error.code != 'popup-closed-by-user' &&
             error.code != 'cancelled-popup-request') {
-          final message = error.code == 'operation-not-allowed'
+          final baseMessage = error.code == 'operation-not-allowed'
               ? context.l10n.githubProviderDisabledError
               : context.l10n.firebaseSyncError;
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text(message),
-              backgroundColor: ForgeColors.surfaceElevated,
-              behavior: SnackBarBehavior.floating,
-            ),
-          );
+          _showSyncError(baseMessage, error);
         }
-      } catch (_) {
+      } on FirebaseException catch (error) {
         if (!mounted) return;
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(context.l10n.firebaseSyncError),
-            backgroundColor: ForgeColors.surfaceElevated,
-            behavior: SnackBarBehavior.floating,
-          ),
-        );
+        _showSyncError(context.l10n.firebaseSyncError, error);
+      } on PlatformException catch (error) {
+        if (!mounted) return;
+        _showSyncError(context.l10n.firebaseSyncError, error);
+      } catch (error) {
+        if (!mounted) return;
+        _showSyncError(context.l10n.firebaseSyncError, error);
       } finally {
         if (mounted && FirebaseWorkspaceService.currentUser == null) {
           setState(() => _isAuthorizing = false);
